@@ -1,7 +1,7 @@
 // The map as the user arranged it: places and groups, kept by the engine.
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import type { Id, Project, Task, TaskGroup } from '../../src/shared/protocol.js';
+import type { Chat, Id, Project, Task, TaskGroup } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness } from './harness.js';
 
 
@@ -193,27 +193,33 @@ it('a branch that is finished stays in its group, at its place and in its row, a
   h = await startHarness();
   const { projectId } = await h.setup({ Other: 'Claude Work' });
   const account = h.account('Claude Work');
-  const open = async (name: string, taskId: Id, parentId: Id | null = null) =>
-    (await h.cmd<{ id: Id }>({ type: 'open_chat', projectId, taskId, parentId, name, accountId: account.id, model: account.models[0]!.id, effort: null, permissionMode: 'auto', firstMessage: null })).id;
-  const [pay, out] = [await create(projectId, 'Card payment'), await create(projectId, 'Out')];
+  const open = async (name: string, taskId: Id, parentId: Id | null = null, coder = false) =>
+    (await h.cmd<{ id: Id }>({ type: 'open_chat', projectId, taskId, parentId, name, accountId: account.id, model: account.models[0]!.id, effort: null, permissionMode: 'auto', firstMessage: null, coder })).id;
+  const [pay, out, twice] = [await create(projectId, 'Card payment'), await create(projectId, 'Out'), await create(projectId, 'Twice')];
   const lead = await open('Lead', pay.id);
   const led = await open('Led', pay.id, lead);
   const alone = await open('Alone', out.id);
+  const [coder, both, found] = [await open('Coder', pay.id, lead, true), await open('Finished twice', twice.id), await open('In a terminal', twice.id)];
+  (h.engine as unknown as { chats: Map<Id, Chat> }).chats.get(found)!.found = 'terminal'; // Finish takes it out of the task: it goes on there
   const other = `chat:${h.chat('Other').id}`;
   const at = (key: string) => ({ names: { a: { x: 10, y: 5, turn: 1, mid: { chat: key, y: 2 } } }, cards: { [key]: { x: 30, y: -4, of: 'a' } }, order: { a: [key, other] } });
-  await h.cmd({ type: 'arrange_map', projectId, names: { a: 'Release' }, tasks: { [pay.id]: 'a', [other]: 'a', [out.id]: null }, places: { [pay.id]: { x: 7, y: 7 } }, free: at(pay.id) });
+  await h.cmd({ type: 'arrange_map', projectId, names: { a: 'Release' }, tasks: { [pay.id]: 'a', [twice.id]: 'a', [other]: 'a', [out.id]: null }, places: { [pay.id]: { x: 7, y: 7 } }, free: at(pay.id) });
   const open1 = { ...at(pay.id), said: true, none: [out.id] };
   expect(project(projectId).free).toEqual(open1);
 
-  for (const { id: taskId } of [pay, out]) await h.cmd({ type: 'finish_task', taskId, anyway: true });
+  for (const { id: taskId } of [pay, out, twice]) await h.cmd({ type: 'finish_task', taskId, anyway: true });
   const done = () => {
     expect(project(projectId).free).toEqual({ ...at(`chat:${lead}`), said: true, none: [`chat:${alone}`] });
-    expect(project(projectId)).toMatchObject({ places: { [`chat:${lead}`]: { x: 7, y: 7 } }, inGroup: { [`chat:${lead}`]: 'a', [`chat:${led}`]: 'a', [other]: 'a' } });
+    expect(project(projectId)).toMatchObject({ places: { [`chat:${lead}`]: { x: 7, y: 7 } }, inGroup: { [`chat:${lead}`]: 'a', [`chat:${led}`]: 'a', [`chat:${both}`]: 'a', [`chat:${found}`]: 'a', [other]: 'a' } });
   };
+  done();
+  // Both save a task that is done already.
+  await h.cmd({ type: 'remove_chat', chatId: coder });
+  expect(await h.cmd({ type: 'finish_task', taskId: twice.id })).toMatchObject({ removed: true });
   done();
   await h.close(true);
   h = await startHarness({ dataDir: h.dataDir });
   done();
   for (const { id: taskId } of [pay, out]) await h.cmd({ type: 'reopen_task', taskId });
-  expect([project(projectId).free, project(projectId).places, project(projectId).inGroup, task(pay.id).groupId]).toEqual([open1, { [pay.id]: { x: 7, y: 7 } }, { [other]: 'a' }, 'a']);
+  expect([project(projectId).free, project(projectId).places, project(projectId).inGroup, task(pay.id).groupId]).toEqual([open1, { [pay.id]: { x: 7, y: 7 } }, Object.fromEntries([other, ...[both, found, coder].map((c) => `chat:${c}`)].map((key) => [key, 'a'])), 'a']);
 });

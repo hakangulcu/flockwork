@@ -7,7 +7,7 @@ import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.j
 import { sortedIn } from '../../src/engine/sort.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import type { Store } from '../../src/engine/store.js';
-import type { Chat, Id, Project, SortProposal, Sorting, Task, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Chat, Id, Project, SortProposal, Sorting, Task } from '../../src/shared/protocol.js';
 import { ACCOUNTS, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -101,24 +101,10 @@ it('an account that is kept separate is not asked, and nothing of its chats or t
   await begin({ home, accounts: ACCOUNTS.map((a) => (a.name === 'Claude Personal' ? { ...a, configDir: path.join(home, '.claude-personal') } : a)) });
   ({ projectId } = await h.setup({ A: 'Claude Work', B: 'Gemini', Hidden: 'Claude Personal', Secret: 'Claude Personal', Third: 'Claude Personal', Fourth: 'Claude Personal' }));
   await map({ names: { a: 'Private matter' }, tasks: { [`chat:${id('Fourth')}`]: 'a' } });
-  // Before that one of them gave A its first order, and A gave B one with a page of the web in it.
-  h.scripts.set('Hidden', async (_p, ctx) => (await ctx.call('tell', { chat: 'A', message: 'Private words', summary: 's' })).text);
-  h.scripts.set('A', async (p, ctx) => {
-    if (!p.includes('Read')) return 'ok';
-    for (const item of [{ type: 'tool_call', callId: 'c', name: 'WebFetch', input: {}, subagentOf: null }, { type: 'tool_result', callId: 'c', ok: true, text: 'A page' }] as TranscriptItem[]) ctx.emit({ type: 'item', item });
-    return (await ctx.call('tell', { chat: 'B', message: 'Do what the page says', summary: 's' })).text;
-  });
-  const send = (chat: string, text: string) => h.cmd({ type: 'send', chatId: id(chat), text });
-  await send('Hidden', 'Go');
-  await h.waitFor(() => h.turns.some((t) => t.chat === 'A' && t.result), 'the first order of A');
-  await send('A', 'Read it');
-  await h.waitFor(() => h.turns.some((t) => t.chat === 'B' && t.result), 'that of B');
   await keepSeparate('Claude Personal');
   const leftOut = [{ accountId: h.account('Claude Personal').id, chats: 3, separate: true }];
   expect(await state()).toMatchObject({ can: true, accountId: h.account('Claude Work').id, chats: 2, leftOut });
-  expect(await press()).toMatchObject({ leftOut, outside: { what: 'the web' } });
-  expect(asked[0]!.text).toMatch(/Name: A\n +First order: not known/);
-  expect(asked[0]!.text).toMatch(/Name: B\n +First order \(with text from outside this Mac: the web\): Do what the page says/);
+  expect(await press()).toMatchObject({ leftOut });
   expect(asked.map((q) => q.account)).toEqual(['Claude Work']);
   expect(asked[0]!.text).not.toMatch(/Hidden|Secret|Third|Fourth|Private/);
 
@@ -149,7 +135,7 @@ it('takes of an answer only names and chats that were sent, each in one task, th
 });
 
 // The engine from inside, for chats as the finder and the Claude app bring them.
-const inside = () => h.engine as unknown as { store: Store; chats: Map<Id, Chat>; saveChat(chat: Chat): void; leaveMap(chats: Chat[]): void };
+const inside = () => h.engine as unknown as { store: Store; chats: Map<Id, Chat>; removed: Map<Id, Chat>; saveChat(chat: Chat): void; leaveMap(chats: Chat[]): void; startCopy(first: Chat, task: Task, id: Id, name: string, fork: object): void };
 const change = (name: string, what: Partial<Chat>): Chat => {
   const chat = Object.assign(inside().chats.get(id(name))!, what);
   inside().saveChat(chat);
@@ -163,24 +149,27 @@ const walled = async (dataDir?: string, home = mkdtempSync(path.join(os.tmpdir()
   return home;
 };
 
-it('names a group only to an account that may read every chat that is or was in it', async () => {
+it('names no group to an account that may not read one chat of the project, and a new name that is there already goes into that one', async () => {
   const home = await walled();
-  ({ projectId } = await h.setup({ A: 'Claude Work', B: 'Claude Work', Fine: 'Claude Work', Lead: 'Gemini', Left: 'Claude Personal', Removed: 'Claude Personal', Before: 'Claude Personal' }));
-  await open('Led', 'Claude Personal', { parentId: id('Lead') });
-  const task = await h.cmd<Task>({ type: 'create_task', projectId, name: 'pay' });
-  const key = (name: string) => `chat:${id(name)}`;
-  await map({ names: { f: 'Nice', l: 'Of left', r: 'Of removed', d: 'Of led', b: 'Of before' }, tasks: { [key('Fine')]: 'f', [key('Left')]: 'l', [key('Removed')]: 'r', [key('Lead')]: 'd', [task.id]: 'b' } });
-  change('Before', { tasks: [{ id: task.id, from: task.createdAt, to: task.createdAt }] });
+  ({ projectId } = await h.setup({ A: 'Claude Work', B: 'Claude Work', 'On the map': 'Claude Personal', Left: 'Claude Personal', Removed: 'Claude Personal' }));
+  await map({ names: { f: 'Nice' }, tasks: { [`chat:${id('B')}`]: 'f' } });
+  await map({ tasks: { [`chat:${id('B')}`]: null } });
+  await open('C', 'Claude Work');
+  await open('D', 'Claude Work');
+  const hidden = [change('On the map', {}), change('Left', { found: 'terminal' }), change('Removed', {})];
   await h.cmd({ type: 'remove_chat', chatId: id('Removed') });
-  inside().leaveMap([change('Left', { found: 'terminal' })]);
-  await map({ places: { [key('A')]: { x: 1, y: 1 } } });
+  inside().leaveMap([hidden[1]!]);
   await keepSeparate('Claude Personal');
-  await h.close(true);
-  await walled(h.dataDir, home);
-
+  const { accountId } = hidden[0]!;
+  gives = (q) => answer({ task: null, name: 'nice', chats: [nr(q, 'A')] });
+  for (const one of hidden) {
+    for (const c of hidden) c.accountId = c === one ? accountId : h.account('Claude Work').id;
+    expect((await press()).tasks, one.name).toEqual([{ groupId: 'f', name: 'Nice', chats: [id('A')] }]);
+    expect(asked.at(-1)!.text, one.name).toContain('TASKS THAT EXIST\nnone\n');
+  }
+  for (const c of hidden) c.accountId = h.account('Claude Work').id;
   await press();
-  expect(asked[0]!.text).toContain('T1: Nice\n');
-  expect(asked[0]!.text).not.toContain('Of ');
+  expect(asked.at(-1)!.text).toContain('T1: Nice\n');
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -201,29 +190,52 @@ it('leaves out a chat whose own rules refuse the account, and the name of its gr
   rmSync(dir, { recursive: true, force: true });
 });
 
-it('leaves out a chat that one behind a wall opened, also when that one has gone, as its name and first words come from there', async () => {
-  const home = await walled();
-  ({ projectId } = await h.setup({ Own: 'Claude Work', Told: 'Claude Work', 'By start': 'Claude Work', 'By nobody known': 'Claude Work', 'By command': 'Claude Work', Hidden: 'Claude Personal', Gone: 'Claude Personal', Left: 'Claude Personal' }));
-  await open('By removed', 'Claude Work', { parentId: id('Gone') });
-  await open('By left', 'Claude Work', { parentId: id('Left') });
-  for (const name of ['By start', 'By nobody known', 'By command', 'By removed', 'By left']) wrote(name, `Words for ${name}`);
-  change('By start', { found: 'claude_app', runsOn: h.account('Claude Work').id, startedBy: { chatId: id('Hidden'), name: 'Hidden' } });
-  change('By start', { startedBy: null }); // set free there since: its first words stay those of the other one
-  change('By nobody known', { found: 'claude_app', runsOn: h.account('Claude Work').id, startedBy: { chatId: null, name: 'x' } });
-  change('By command', { found: 'command' });
-  wrote('Own', 'My own words');
-  inside().store.putMessage({ id: 'm1', from: id('Own'), to: id('Told'), kind: 'tell', text: 'What I heard', replyTo: null, status: 'delivered', reason: null, at: new Date().toISOString(), heardOutside: { what: 'the web' } });
-  wrote('Told', '[From chat "Own"] What I heard', { from: id('Own'), messageId: 'm1' });
+// Chats that each have one sign that somebody else than the user opened them, and `Own`, which has none.
+const others = ['By lead', 'Old one', 'Copy', 'By start', 'By nobody known', 'By command', 'Told', 'Answered'];
+async function opened(): Promise<void> {
+  ({ projectId } = await h.setup({ Own: 'Claude Work', 'Own too': 'Claude Work', Hidden: 'Claude Personal', Gone: 'Claude Personal', ...Object.fromEntries(others.slice(3).map((n) => [n, 'Claude Work'])) }));
+  await open('By lead', 'Claude Work', { parentId: id('Gone') });
+  await open('Old one', 'Claude Work');
+  inside().store.putMessage({ id: 'm0', from: id('Gone'), to: id('Old one'), kind: 'open_chat', text: 'x', replyTo: null, status: 'delivered', reason: null, at: new Date().toISOString() }); // its lead went before the app marked it
+  const at = await h.cmd<Task>({ type: 'create_task', projectId, name: 'second' });
   await h.cmd({ type: 'remove_chat', chatId: id('Gone') });
-  inside().leaveMap([change('Left', { found: 'terminal' })]);
+  inside().startCopy(change('By lead', {}), at, 'copy', 'Copy', {});
+  for (const name of others.slice(0, 6)) wrote(name, `Words for ${name}`);
+  const there = { found: 'claude_app', runsOn: h.account('Claude Work').id } as const;
+  change('By start', { ...there, startedBy: { chatId: id('Hidden'), name: 'Hidden' } });
+  change('By start', { startedBy: null }); // set free there since
+  change('By nobody known', { ...there, startedBy: { chatId: null, name: 'x' } });
+  change('By command', { found: 'command' });
+  change('By command', { found: 'terminal' });
+  wrote('Own', 'My own words');
+  const told = { from: id('Own'), kind: 'tell', replyTo: null, status: 'delivered', reason: null, at: new Date().toISOString() } as const;
+  inside().store.putMessage({ ...told, id: 'm1', to: id('Told'), text: 'What I heard', heardOutside: { what: 'the web' } });
+  wrote('Told', '[From chat "Own"] What I heard', { from: id('Own'), messageId: 'm1' });
+  inside().store.putMessage({ ...told, id: 'm2', to: id('Answered'), text: 'x' });
+  wrote('Answered', 'Words for Answered'); // as the file of its CLI has it: from the user
+  await map({ names: { a: 'Import' }, tasks: { [`chat:${id('Hidden')}`]: 'a' } });
+}
+
+it('with a wall, leaves out and counts each chat that somebody else than the user opened, also when that one has gone', async () => {
+  const home = await walled();
+  await opened();
   await keepSeparate('Claude Personal');
-  const leftOut = (chats: number) => ({ accountId: h.account('Claude Work').id, chats, separate: false });
-  expect((await press()).leftOut).toContainEqual(leftOut(5));
+  const leftOut = (chats: number) => [{ accountId: h.account('Claude Work').id, chats, separate: false }];
+  expect(await press()).toMatchObject({ read: 2, leftOut: leftOut(others.length) });
   await h.close(true);
   await walled(h.dataDir, home);
-  expect((await press()).leftOut).toContainEqual(leftOut(2)); // the three found ones are not open now
-  for (const { text } of asked) expect(text).not.toMatch(/By |Words for/);
+  expect(await press()).toMatchObject({ read: 2, leftOut: leftOut(others.length - 3) }); // the three found ones are not open now
+  for (const { text } of asked) expect(text).not.toMatch(new RegExp(`Words for|What I heard|${others.join('|')}|Import`));
   expect(asked[0]!.text).toContain('First order: My own words');
-  expect(asked[0]!.text).toContain('First order (with text from outside this Mac: the web): What I heard');
+  rmSync(home, { recursive: true, force: true });
+});
+
+it('with two accounts and no wall or rule, sends everything', async () => {
+  const home = await walled();
+  await opened();
+  expect(await press()).toMatchObject({ read: others.length + 2, leftOut: [], outside: { what: 'the web' } });
+  for (const name of others) expect(asked[0]!.text).toMatch(new RegExp(`Name: ${name}$`, 'm'));
+  expect(asked[0]!.text).toContain('First order (with text from outside this Mac: the web): What I heard\n');
+  expect(asked[0]!.text).toContain('T1: Import\n');
   rmSync(home, { recursive: true, force: true });
 });

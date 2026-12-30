@@ -323,7 +323,7 @@ export type Sorting = { leftOut: SortLeftOut[]; more: number } & ( // more: so m
   | { can: false; says: string; few?: true } // says: why, in one sentence. few: only because there are not two chats to sort
 );
 // Chats of this account that the model does not get. separate: the account is kept separate. Else a wall or a rule keeps the chat from the
-// account that is asked, or the one that opened the chat, whose words its name and first order can be.
+// account that is asked; or one stands somewhere, and somebody else than the user opened the chat, whose words its name and first order can be.
 export interface SortLeftOut {
   accountId: Id | null; // null: nobody knows on which account they run
   chats: number;
@@ -1187,7 +1187,8 @@ export interface Chat {
   parentId: Id | null; // the master that opened it; null = top level
   // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
   // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
-  // Missing or null: none did, the app does not know, or it was set free there since, by a chat or by the user.
+  // Missing or null: none did, or the app does not know which. Null says that somebody else than the user began it, or once led it: it was
+  // set free since, was started or led in another way (parentId, openReason, found), or is the copy for a second answer.
   startedBy?: { chatId: Id | null; name: string | null } | null;
   isCoder: boolean;
   model: string;

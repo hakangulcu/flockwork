@@ -528,7 +528,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`opened-by:${id}`, `follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, `watched:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `own-ran:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, `watched:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM settings WHERE key >= ? AND key < ?').run(`${ENDED_AGENT}${id}:`, `${ENDED_AGENT}${id};`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });

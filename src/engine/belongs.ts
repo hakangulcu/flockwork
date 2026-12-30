@@ -9,9 +9,14 @@ import { CHAT } from '../shared/arranged.js';
 import type { Chat, Id, Project, Task } from '../shared/protocol.js';
 import type { GitPlace } from './repos.js';
 
-export interface BelongsDeps {
-  project(id: Id): Project | undefined;
+export interface Seen {
   chat(id: Id | null | undefined): Chat | undefined; // on the map
+  task(id: Id): Task | undefined;
+  inTask(id: Id): Iterable<Chat>; // the chats that are in this one, also those that left the map because they are older
+}
+
+export interface BelongsDeps extends Seen {
+  project(id: Id): Project | undefined;
   chats(): Iterable<Chat>; // with the ones that left it because they are older
   tasks(): Iterable<Task>;
   worktreesOf(task: Task): string[];
@@ -21,8 +26,6 @@ export interface BelongsDeps {
   log(line: string): void;
 }
 
-type Seen = Pick<BelongsDeps, 'chat' | 'chats' | 'tasks'>;
-
 // Which one of Project.places it is, as the map has it: a task stands for the chat that leads it. Null: it goes where another chat of
 // its task goes.
 export function keyOf(seen: Seen, chat: Chat): string | null {
@@ -30,8 +33,8 @@ export function keyOf(seen: Seen, chat: Chat): string | null {
   return !task ? CHAT + chat.id : leadIn(seen, task.id)?.id === chat.id ? task.id : null;
 }
 // The chat of a task for which the task stands on the map.
-export function leadIn(seen: Pick<Seen, 'chat' | 'chats'>, taskId: Id): Chat | undefined {
-  for (const c of seen.chats()) if (c.taskId === taskId && (!c.parentId || seen.chat(c.parentId)?.taskId !== taskId)) return c;
+export function leadIn(seen: Pick<Seen, 'chat' | 'inTask'>, taskId: Id): Chat | undefined {
+  for (const c of seen.inTask(taskId)) if (!c.parentId || seen.chat(c.parentId)?.taskId !== taskId) return c;
   return undefined;
 }
 export function groupOf(seen: Seen, project: Project, chat: Chat): Id | null {
@@ -40,8 +43,8 @@ export function groupOf(seen: Seen, project: Project, chat: Chat): Id | null {
   return project.groups?.some((g) => g.id === id) ? id! : null;
 }
 function openTask(seen: Seen, chat: Chat): Task | undefined {
-  if (chat.taskId) for (const t of seen.tasks()) if (t.id === chat.taskId) return t.status === 'open' ? t : undefined;
-  return undefined;
+  const task = seen.task(chat.taskId ?? '');
+  return task?.status === 'open' ? task : undefined;
 }
 
 const pullKey = (p: { repo: string; number: number }): string => `${p.repo.toLowerCase()}#${p.number}`;
