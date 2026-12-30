@@ -332,7 +332,7 @@ it('a task that only stands there again after a restart was not opened by him; s
 it('beside the open list the side gives way, but not over the whole window; the width that he chose stays until he really drags its edge or moves it with a key', async () => {
   vi.stubGlobal('requestAnimationFrame', (f: () => void) => (f(), 1));
   vi.stubGlobal('cancelAnimationFrame', () => {});
-  kept.set('size:side', '1020');
+  kept.set('size:side', '960'); // from before 520 was the usual width: it counts no more
   let edge: Record<string, (e: object) => void> = {};
   const Edge = () => ((edge = Splitter({ edge: 'left', label: '', size: side.width, limits: side.room, onSize: side.onWidth }).props), null);
   const Page = ({ list }: { list: boolean }) => {
@@ -349,7 +349,9 @@ it('beside the open list the side gives way, but not over the whole window; the 
   const key = (k: string) => act(async () => edge.onKeyDown!({ key: k, preventDefault() {} }));
   await list(true);
   await act(async () => side.open(LEAD));
-  expect(side.width).toBe(864);
+  expect(side.width).toBe(520);
+  await act(async () => side.onWidth(1020));
+  expect([side.width, kept.get('size:side:width')]).toEqual([864, '1020']);
   await act(async () => side.onWhole(true));
   expect(side.width).toBe(1020);
   await act(async () => side.onWhole(false));

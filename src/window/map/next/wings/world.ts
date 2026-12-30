@@ -742,49 +742,10 @@ export function since(m: Model, t: Talk, msg: Msg): string {
 }
 export const lastOf = (t: Talk, c: Chat): Msg | null => (t.owed?.from === c ? t.owed : null) ?? t.list.findLast((x) => x.from === c) ?? null;
 
-/* ---------- what is joined to the one that is open ---------- */
+/* ---------- the agents that are silent, and that failed ---------- */
 
 export const silentOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => isSilent(m, a) && (!of || a.chat.id === of)).sort((a, b) => a.last! - b.last!);
 export const failedOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => a.st === 'failed' && !m.saw.has(a.id) && isPresent(a.chat.now, a.now) && (!of || a.chat.id === of));
-
-export function joinedTo(m: Model, id: string | null): Set<string> | null {
-  if (!id) return null;
-  const on = new Set([id]);
-  if (id.startsWith(BUNCH + PAIR)) {
-    const two = m.bunches.find((b) => id === BUNCH + b.id)?.chats;
-    if (!two) return null;
-    for (const c of two) on.add(c.id).add(c.parent?.id ?? 'you');
-    return on;
-  }
-  const o = m.byId.get(id);
-  const t = m.talks.get(id);
-  const job = trackAt(m, id);
-  if (job) return on.add(job.lead.id).add(job.lead.parent?.id ?? 'you');
-  const its = id === 'failed' ? m.jobs.filter((j) => j.now?.is === 'failed') : id === 'silent' ? m.jobs.filter((j) => silentIn(m, j).length) : [];
-  for (const j of its) on.add(j.id).add(j.lead.id);
-  const some = id === 'silent' ? silentOnes(m) : id === 'failed' ? failedOnes(m) : null;
-  if (some) for (const a of some) on.add(a.id).add(a.chat.id);
-  else if (id === 'you') for (const r of m.roots) on.add(r.id);
-  else if (id.startsWith('done:')) {
-    const c = m.byId.get(id.slice(5));
-    if (c?.is === 'chat') for (const a of [c, ...c.done]) on.add(a.id);
-  } else if (t) on.add(t.a.id).add(t.b.id);
-  else if (id.includes('|')) {
-    for (const f of m.beyond) if (farKey(f) === id) on.add(f.here.id);
-  }
-  else if (o?.is === 'agent') {
-    on.add(o.chat.id);
-    if (o.up) on.add(o.up.id);
-    for (const s of o.sub) on.add(s.id);
-  } else if (o) {
-    on.add(`done:${o.id}`).add(o.parent?.id ?? 'you');
-    if (o.is === 'chat' && o.builds) for (const g of m.bunches) if (isPair(g.id) && g.chats.includes(o)) for (const c of g.chats) on.add(c.id);
-    for (const x of [...o.agents, ...o.kids, ...(o.is === 'chat' ? o.jobs : [])]) on.add(x.id);
-    for (const x of m.talks.values()) if (x.a === o || x.b === o) on.add(x.a.id).add(x.b.id).add(x.key);
-    for (const f of m.beyond) if (f.here === o) on.add(farKey(f));
-  } else if (id !== 'older') return null; // it is not on this map: nothing steps back for it
-  return on;
-}
 
 /* ---------- what is on its way ---------- */
 

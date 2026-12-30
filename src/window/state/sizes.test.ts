@@ -13,7 +13,8 @@ import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
 import { growth, growWithWindow, wideNow, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
-import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, listWidthOf, logLimits, pageWidth, sideLimits, sideWidthOf } from './sizes';
+import { parseLook } from './look';
+import { LOG_HEIGHT, SIDE, clampSize, dragBegins, dragEnds, heldByDrag, listWidthOf, logLimits, pageWidth, sideLimits, sideWidthOf } from './sizes';
 import { tabOf } from './tab';
 import { inOrder, moved, projectForNew } from './tabs';
 
@@ -39,17 +40,21 @@ describe('panel sizes', () => {
   });
 
   it('the page begins beside the open list where the side fits there too; below that the list lies over it, and it begins beside the strip, or at the edge where there is none', () => {
-    expect([860, 861, 1299, 1300].map((w) => [pageWidth(w, false, true), pageWidth(w, true, true)])).toEqual([[860, 860], [813, 813], [1251, 1251], [1252, 1020]]);
-    expect([861, 1299, 1300].map((w) => [pageWidth(w, false, false), pageWidth(w, true, false)])).toEqual([[861, 861], [1299, 1299], [1300, 1020]]);
+    expect([860, 861, 1119, 1120].map((w) => [pageWidth(w, false, true), pageWidth(w, true, true)])).toEqual([[860, 860], [813, 813], [1071, 1071], [1072, 840]]);
+    expect([861, 1119, 1120].map((w) => [pageWidth(w, false, false), pageWidth(w, true, false)])).toEqual([[861, 861], [1119, 1119], [1120, 840]]);
     // However wide he made the list, the side keeps its usual width beside it.
-    for (const w of [1300, 1380, 1440, 2102]) expect(sideRoom(pageWidth(w, true, true, listWidthOf(5000, w))).max, `beside the list in ${w}`).toBeGreaterThanOrEqual(700);
+    for (const w of [1120, 1200, 1440, 2102]) expect(sideRoom(pageWidth(w, true, true, listWidthOf(5000, w))).max, `beside the list in ${w}`).toBeGreaterThanOrEqual(SIDE);
   });
 
-  it('the side gets as narrow as he likes, but never too narrow for the 80 columns of a terminal, and in a small window stays as it was', () => {
-    const width = (page: number, terminal = 0) => clampSize(300, 700, sideRoom(page, terminal));
-    expect([width(1200), width(1200, 676), width(1200, 860)]).toEqual([480, 676, 860]);
-    expect(width(900, 860)).toBe(700); // large letters in a small window: some of the page is still in sight
-    expect([1000, 812, 600].map((page) => clampSize(null, 700, sideRoom(page)))).toEqual([700, 700, 600]);
+  it('what opens at the right leaves the larger part of the window to the page, gets no narrower than 480, and in a small window stays as it was', () => {
+    const width = (page: number, chosen: unknown = null) => clampSize(chosen, SIDE, sideRoom(page));
+    expect([1440, 1160, 812, 500].map((page) => width(page))).toEqual([520, 520, 520, 500]);
+    expect([width(1160, 300), width(1160, 5000)]).toEqual([480, 840]);
+  });
+
+  it('the letters of a terminal have the usual size, also for who never chose one while that was 13, and else the one that he chose', () => {
+    const kept = { font: 'Menlo', theme: 'light' };
+    expect([null, { ...kept, size: 13 }, { ...kept, size: 15 }, { ...kept, size: 13, usual: 12 }].map((x) => parseLook(x).size)).toEqual([12, 12, 15, 13]);
   });
 
   it('the side panel takes a third of the window until the user drags it, never less than 350 px nor more than 640', () => {

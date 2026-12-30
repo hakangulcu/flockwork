@@ -62,6 +62,9 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 .k-how{display:flex;gap:4px;margin:8px 0 -8px}.s-chat .k-how .ui-button{height:26px;padding:0 8px;border:0;color:var(--c-ink2);font:var(--c-small)}.k-how .ui-button:hover{color:var(--c-ink)}.k-how .ui-button svg.ic{width:9px;height:9px;color:var(--c-ink3)}
 .s-chat .say>p{padding:0 8px}.s-chat .say.only{padding:4px 0 0}
 
+/* below a terminal: always as high, also with nothing in it */
+.k-foot:has(>[data-own]){max-width:none;padding:2px 16px 4px;border-top:1px solid var(--c-line);background:var(--c-card)}.k-foot:has(>[data-own=bare]){border-color:transparent;background:none}
+
 /* ---------- what waits for him: the only yellow ---------- */
 .k-ask,.s-chat .k-asks>.permit{display:flex;flex-direction:column;gap:0;flex:0 1 auto;min-height:0;max-height:none;width:auto;max-width:none;margin:14px 0 0;padding:18px 22px 20px;border:1.6px solid var(--c-waits-edge);border-radius:var(--c-r-card);background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card);--well:var(--c-card);outline:0}
 .k-asks{display:flex;flex-direction:column;min-height:0}
@@ -95,7 +98,7 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
   .k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 16px 10px}.s-chat .permit .req{margin-top:8px;padding:8px 12px}.s-chat .permit .ui-actions{margin-top:10px}.k-foot{padding-bottom:6px}
 }
 /* a low window with large text: the card keeps the height that its buttons need, and what does not fit scrolls */
-@media (max-height:560px){.c-side:has(.k-foot)>header{padding-top:8px}.c-side:has(.k-foot)>header:not(:has(.s-faces)){padding-bottom:8px}.k-foot:has(>:is(.k-ask,.k-asks)){overflow-y:auto;padding-bottom:6px}.k-foot>:is(.k-ask,.k-asks){min-height:148px}.k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 14px 10px}.s-chat .permit .ask-top{display:none}.c-side .k-asks h3{margin-top:0}.s-chat .permit .req{margin-top:6px}.s-chat .permit .ui-actions{margin-top:8px}.s-chat .k-now:not([data-own]){height:28px}}
+@media (max-height:560px){.k-foot:has(>:is(.k-ask,.k-asks)){overflow-y:auto;padding-bottom:6px}.k-foot>:is(.k-ask,.k-asks){min-height:148px}.k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 14px 10px}.s-chat .permit .ask-top{display:none}.c-side .k-asks h3{margin-top:0}.s-chat .permit .req{margin-top:6px}.s-chat .permit .ui-actions{margin-top:8px}.s-chat .k-now:not([data-own]){height:28px}}
 @media (prefers-reduced-motion:reduce){.k-line u,.k-now>i{animation:none}}
 /* words of a line that he came for, as the browser marks (components/AskWho.tsx) */
 ::highlight(heard){background-color:Highlight;color:HighlightText}

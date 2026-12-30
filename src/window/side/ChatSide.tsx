@@ -1,5 +1,5 @@
-// A chat, near: its conversation and, behind it, its real terminal; what presses; where he writes. In the whole window both faces
-// stand side by side. All parts are those that the app had: only the frame is new.
+// A chat, near: its real terminal, where it has one, and its conversation behind it; what presses; where he writes. In the whole
+// window both faces stand side by side. All parts are those that the app had: only the frame is new.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
@@ -7,13 +7,14 @@ import { ChatFoot } from '../calm/chat/ChatFoot';
 import { Conversation } from '../calm/chat/Conversation';
 import { ChatMenu } from '../calm/find/ChatMenu';
 import { Know } from '../components/ChatView';
-import { Screen, hasScreen, useFollowed } from '../components/Screen';
+import { Screen, hasScreen, isEnded, useFollowed } from '../components/Screen';
 import { IconButton } from '../components/parts';
 import { AsksTrust } from '../components/Trust';
 import { asksOnScreen, mayAsk } from '../counts';
 import { ago } from '../model';
 import { writesTo } from '../state/drafts';
 import { isOpened, openedByHim, wantsTerminal } from '../state/opened';
+import { THEMES, useLook } from '../state/look';
 import { useSession } from '../state/session';
 import { aroundOf, placeOf } from './around';
 import { Frame, OnAccount, Words, type SideProps } from './parts';
@@ -27,7 +28,10 @@ type Face = 'chat' | 'terminal';
 
 export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, { kind: 'chat' }>; c: Chat }) {
   const { model, run } = s;
-  const [chosen, setChosen] = useSession<Face>('side:face', 'chat'); // what he chose last holds for the next chat
+  // The terminal comes first, unless its CLI has ended, or words of his stand in the field: they would be out of sight. What he chose
+  // last holds for the next chat.
+  const [chosen, setChosen] = useSession<Face | null>('side:face', null);
+  const [first] = useState<Face>(() => (isEnded(c) || writesTo(c.id) ? 'chat' : 'terminal'));
   const screen = hasScreen(model, c);
   // One that waits in its terminal shows that by itself (turn.ts). No terminal that may show a question gets the keys with it, also
   // not as it opens: his next Enter would answer what he has not read. They go there when he turns to it, or presses "Open its terminal".
@@ -52,7 +56,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   // Or to the field below it, by his press: until the chat waits in its terminal and nothing stands in the field any more.
   const field = !!thing.field && isOpened(c.id);
   const led = line || (field && by !== 'app');
-  const face: Face = screen && !led ? (by === 'app' ? 'terminal' : chosen) : 'chat';
+  const face: Face = screen && !led ? (by === 'app' ? 'terminal' : (chosen ?? first)) : 'chat';
   // The terminal starts when he turns to it, and then goes on behind the conversation.
   const [met, setMet] = useState(false);
   const terminal = screen && (met || both || face === 'terminal');
@@ -132,6 +136,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
 
   const asks = waits || by === 'app' || asksOnScreen(c); // nothing of the app's goes into its line
   const own = face === 'terminal' && !both; // the terminal has the questions and the prompt itself
+  const ground = THEMES[useLook().theme].background; // goes on below it, where nothing is said
   return (
     <Frame
       s={s}
@@ -151,7 +156,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
       }
       about={
         <>
-          <Words words={aroundOf(model, c)} onGo={s.onGo} />
+          {!own && <Words words={aroundOf(model, c)} onGo={s.onGo} />}
           <ToldLine s={s} c={c} />
           <WatchedLines s={s} c={c} />
         </>
@@ -176,7 +181,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
             <AsksTrust model={model} c={c} run={run} />
           </div>
         )}
-        <div className="s-write">
+        <div className="s-write" style={own && c.runs === 'screen' ? { background: ground } : undefined}>
           <ChatFoot model={model} c={c} run={run} goOn={s.goOn} draft={own ? '' : draft} onDrafted={s.onDrafted} onAnswered={s.onAnswered} onApp={s.onApp} own={own} />
         </div>
       </div>
@@ -186,11 +191,10 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
 
 function Faces({ face, onTurn }: { face: Face; onTurn(to: Face): void }) {
   return (
-    <div className="s-faces" role="group" aria-label="Show as">
-      {(['chat', 'terminal'] as const).map((f) => (
+    <div className="s-views" role="group" aria-label="Show as">
+      {(['terminal', 'chat'] as const).map((f) => (
         <button key={f} type="button" aria-pressed={f === face} title={f === face ? undefined : `${f === 'chat' ? 'What was said' : 'Its real terminal'} (⌘T)`} onClick={() => onTurn(f)}>
           {f === 'chat' ? 'Chat' : 'Terminal'}
-          {f === 'chat' && face === 'terminal' && <kbd>⌘T</kbd>}
         </button>
       ))}
     </div>

@@ -11,7 +11,7 @@ import { setWidths } from '../../shared/widths';
 import { asksOnScreen } from '../counts';
 import { forReader, keysInto, screenKeys } from '../focus';
 import { Model } from '../model';
-import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
+import { CONTRAST, ROW, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { Behind } from '../small/now';
 import { onScreen } from '../state/screens';
 import { isOpened, openedByHim } from '../state/opened';
@@ -96,6 +96,7 @@ function sizeKey(e: KeyboardEvent): number | null {
 const typedPath = (path: string): string => path.replace(/[^\p{L}\p{N}\p{M}_@%+=:,./~-]/gu, '\\$&');
 
 const BUSY = ['stopped', 'crashed', 'account_limit']; // the user, or a limit, ended it: it starts again only with a click or a message
+export const isEnded = (c: Chat): boolean => !c.runs && BUSY.includes(c.state); // there is no terminal to look at before that
 
 // children: how the chat shows while its CLI does not run.
 export function Screen(props: {
@@ -207,7 +208,7 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
     const el = box.current!;
     const own = getComputedStyle(el).getPropertyValue('--mono');
     let look = lookNow();
-    const drawnAs = () => ({ fontFamily: fontOf(look, own), fontSize: look.size, theme: THEMES[look.theme], minimumContrastRatio: CONTRAST[look.theme] });
+    const drawnAs = () => ({ fontFamily: fontOf(look, own), fontSize: look.size, lineHeight: ROW, theme: THEMES[look.theme], minimumContrastRatio: CONTRAST[look.theme] });
     const term = new Xterm({
       ...drawnAs(),
       scrollback: 5_000,

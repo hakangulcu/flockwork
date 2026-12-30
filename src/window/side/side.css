@@ -30,6 +30,14 @@
 .s-faces{display:flex;gap:26px;margin:12px 0 -16px}.s-faces button{position:relative;height:38px;color:var(--c-ink2)}.s-faces button:hover{color:var(--c-ink)}
 .s-faces [aria-pressed=true]{color:var(--c-ink);font-weight:600}.s-faces [aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--c-ink)}
 
+/* a chat: two small lines, so that the room is its own; a third one only when it has something to say. In the dark its terminal has one ground with them */
+.c-side[data-kind=chat]>header{padding:9px 8px 8px 16px}.c-side[data-kind=chat]:not([data-whole]){--c-side-pad:20px}
+.c-side[data-kind=chat] .s-top{min-height:28px;margin:0}.c-side[data-kind=chat] .s-top :is(.ui-icon-button,.s-map){height:28px}.c-side[data-kind=chat] .s-back{margin-left:-8px}
+.c-side[data-kind=chat]>header h2{flex:1;margin:0;font:600 14px/20px var(--c-font);letter-spacing:0;-webkit-line-clamp:1;overflow-wrap:normal;word-break:break-all}
+.s-under{display:flex;align-items:center;gap:16px;height:22px;padding-right:8px}.s-views{flex:none;display:flex;gap:16px}.s-views button{height:22px;color:var(--c-ink3);font:var(--c-small)}.s-views button:hover{color:var(--c-ink)}.s-views [aria-pressed=true]{color:var(--c-ink);font-weight:600}
+.c-side[data-kind=chat]>header .s-words{margin-top:3px;font:var(--c-small);line-height:22px}
+.c-side[data-kind=chat]:not([data-whole]):has(.s-term:not([hidden])){background:var(--c-screen)}
+
 /* a page of text, or a list. What came out is the large one */
 .c-side .c-side-body{flex:1;overflow:auto;padding:8px var(--c-side-pad) 36px;overscroll-behavior:contain}.c-side-body:focus{outline:0}
 .c-side h3{margin:26px 0 8px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}
