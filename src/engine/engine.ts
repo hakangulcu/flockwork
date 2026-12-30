@@ -1352,7 +1352,13 @@ export class Engine {
       separate: (id) => this.isAccountSeparate(id),
       store: this.store,
       called: (id) => this.started.callersOf(id).length > 0,
-      limited: (id) => this.hasWall(id) || this.policy.on || [...this.rules.values()].some((r) => r.allowedAccounts || r.allowedProviders),
+      limited: (id) => {
+        if (this.policy.on || [...this.rules.values()].some((r) => r.allowedAccounts || r.allowedProviders)) return true;
+        if ([...this.accounts.keys(), ...this.removedAccounts.keys()].some((other) => this.wallBetween(id, other))) return true;
+        // One chat for each pair of accounts that a chat stands for: the wall is the same for the others.
+        const chats = new Map([...this.chats.values(), ...this.removed.values()].map((c) => [`${c.accountId} ${usedAccount(c)}`, c]));
+        return [...chats.values()].some((c) => this.wallBetween(id, c));
+      },
       reads: (account, model) => {
         const refused = new Map<string, boolean>(); // many chats have the same places
         return (chat) => {

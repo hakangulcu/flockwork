@@ -239,3 +239,34 @@ it('with two accounts and no wall or rule, sends everything', async () => {
   expect(asked[0]!.text).toContain('T1: Import\n');
   rmSync(home, { recursive: true, force: true });
 });
+
+it('knows a wall also where only a chat found outside stands behind it: on an account that was removed since, or that nobody knows', async () => {
+  const home = await walled();
+  const four = { A: 'Claude Work', B: 'Claude Work', Loose: 'Claude Work', Grouped: 'Claude Work' };
+  ({ projectId } = await h.setup(four));
+  const found = async (runsOn: Id | null) => {
+    for (const name of ['Loose', 'Grouped']) change(name, { found: 'claude_app', runsOn });
+    wrote('Loose', 'Private words');
+    await map({ names: { a: 'Of the other' }, tasks: { [`chat:${id('Grouped')}`]: 'a' } });
+  };
+  const nothing = async (leftOut: object) => {
+    expect(await press()).toMatchObject({ read: 2, leftOut: [{ chats: 1, ...leftOut }] });
+    expect(asked.at(-1)!.text).not.toMatch(/Loose|Private words|Of the other/);
+  };
+  const personal = h.account('Claude Personal').id;
+  await found(personal);
+  await keepSeparate('Claude Personal');
+  await nothing({ accountId: personal, separate: true });
+  await h.cmd({ type: 'remove_account', accountId: personal });
+  await nothing({ accountId: personal, separate: true });
+  await found(null);
+  await nothing({ accountId: null, separate: false });
+  await h.close();
+  rmSync(home, { recursive: true, force: true });
+
+  await begin({ accounts: ACCOUNTS.filter((a) => a.name === 'Claude Work') });
+  ({ projectId } = await h.setup(four));
+  await found(null);
+  await h.cmd({ type: 'set_chats_cross_account', on: false });
+  await nothing({ accountId: null, separate: false });
+});
