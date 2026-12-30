@@ -703,7 +703,7 @@ export const UNHEARD_MOST = [5, 10, 20, 50] as const;
 // The setting, and what is left of today.
 export interface UnheardSetting {
   on: boolean;
-  most: (typeof UNHEARD_MOST)[number]; // looks a day, of all tasks and branches together. One look asks all its questions
+  most: (typeof UNHEARD_MOST)[number]; // looks a day, of all tasks and branches together; work without a push has at most half of them. One look asks all its questions
   today: number; // since midnight
   ways: { provider: Provider; model: string; effort: Effort }[]; // who is asked: "Sonnet"
   fixed: string | null; // the company's rules switch it off, in a sentence; then `on` says what the user chose

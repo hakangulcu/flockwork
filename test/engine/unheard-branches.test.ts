@@ -1789,6 +1789,34 @@ it('waits with work without a push for its agents and for the turn that can tell
   expect([points.length, looks().length, looks()[0]!.branch, texts(looks()[0]!)]).toEqual([3, 3, 'new-mails', ['the mails of August.']]);
 });
 
+it('asks nothing about work without a push when each report closes with lines that all say none, and gives such work at most half of the looks of a day', async () => {
+  await setup();
+  await window({ type: 'set_unheard', most: 5 });
+  const NONE = 'All is read.\n\nLeft out or unfinished: none.\nChanged beyond the order: none.\nStand-in or guessed values: none.\nOpen points decided alone: none.';
+  await turn((ctx) => (reads(ctx, NONE), reads(ctx, `Again. ${NONE}`), says(ctx, 'Nothing is open.')), 'Read all');
+  await quiet();
+  expect([points.length, looks().length, h.engine.snapshot().unheard!.today]).toEqual([0, 0, 0]);
+  // One report without such lines is enough: nobody knows what it leaves open.
+  const work = (report: string) => (ctx: TurnContext) => (reads(ctx, report), says(ctx, 'Done.'));
+  await turn((ctx) => (reads(ctx, `Once more. ${NONE}`), work('Some of it I could not open.')(ctx)), 'Read part 0');
+  await ended();
+  for (const n of [1, 2]) await turn(work(`Left out: part ${n}.`), `Read part ${n}`);
+  await ended(2);
+  await quiet();
+  // The other half stays for branches, and what waits has its look the next day.
+  expect([looks().length, h.engine.snapshot().unheard!.today]).toEqual([2, 2]);
+  shift += 10_000;
+  await turn((ctx) => {
+    for (let i = 0; i < 3; i++) agent(ctx, `part-${i}`, WARNS, `export const part = ${i};\n`);
+    says(ctx, 'Three branches are ready.');
+  }, 'Build it');
+  await looked(3);
+  expect([looks().length, h.engine.snapshot().unheard!.today]).toEqual([5, 5]);
+  shift += 86_400_000;
+  await ended(3);
+  expect(h.engine.snapshot().unheard!.today).toBe(1);
+});
+
 it('looks also at what an agent of a message before reports without a push, when the chat pushed for a later one meanwhile', async () => {
   await setup();
   hears = answers({ 1: {} });

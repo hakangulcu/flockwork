@@ -555,13 +555,21 @@ export class UnheardLook {
   }
 
   private get today(): number {
+    return this.spent('n');
+  }
+  // ends: those at work without a push among them.
+  private spent(of: 'n' | 'ends'): number {
     const was = saved(this.deps.store, ASKED);
-    return isMap(was) && was.day === dayOf(this.deps.now()) && isNumber(was.n) ? was.n : 0;
+    return isMap(was) && was.day === dayOf(this.deps.now()) && isNumber(was[of]) ? was[of] : 0;
+  }
+  // Has work without a push had its half of today? The other one stays for tasks and branches.
+  get endsFull(): boolean {
+    return (this.spent('ends') + 1) * 2 > this.setting.most;
   }
 
   // One more look of today. In the same transaction as what keeps it from being asked again; `tell` comes behind that.
-  spend(): void {
-    this.deps.store.putSetting(ASKED, JSON.stringify({ day: dayOf(this.deps.now()), n: this.today + 1 }));
+  spend(end = false): void {
+    this.deps.store.putSetting(ASKED, JSON.stringify({ day: dayOf(this.deps.now()), n: this.today + 1, ends: this.spent('ends') + Number(end) }));
   }
 
   tell(): void {

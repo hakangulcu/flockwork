@@ -11,7 +11,7 @@
 // - The points with which the agents closed their reports are asked about once, as most reports are of several branches: at the first of these that
 //   has a look. A later look at the same branch asks again only about those that he was not told and does not know.
 // - Work of its agents that ended without a push has a look too, with the one question that needs no change: once for each end (unheard-orders.ts).
-//   Only a report that is new begins one. What the app asks, what he presses and a chat that asks add no report, so none of these leads to another.
+//   Only a report that is new begins one, and they have at most half of the looks of a day. What the app asks, what he presses and a chat that asks add no report, so none of these leads to another.
 // - What others wrote is material, as in unheard.ts. No chat hears of an answer by itself. The chat that led the work can ask (`flockwork unheard`):
 //   then the look of its own branches runs at once, as ever one for each commit. Which chat asks the app finds out itself (caller.ts). Once its turn
 //   is over one small question says which of the findings that it got it told him, also once for each commit: that starts no turn either.
@@ -81,7 +81,7 @@ export interface BranchDeps {
   emit(event: EngineEvent): void;
   log(line: string): void;
 }
-type Shared = Pick<UnheardLook, 'setting' | 'gate' | 'shut' | 'spend' | 'tell' | 'askModel'>;
+type Shared = Pick<UnheardLook, 'setting' | 'gate' | 'shut' | 'endsFull' | 'spend' | 'tell' | 'askModel'>;
 interface Lead {
   chat: Chat;
   accountId: Id | null;
@@ -655,6 +655,7 @@ export class BranchLooks {
   private async ended(project: Project): Promise<boolean> {
     const { deps } = this;
     if (this.shared.shut()) return true;
+    if (this.shared.endsFull) return this.once(`the looks at work without a push wait: they had half of the looks of ${dayOf(deps.now())}`), true;
     for (const c of [...deps.chats()].filter((x) => x.projectId === project.id && deps.now() - (Date.parse(x.lastTurnAt ?? '') || 0) < WAITS_MS)) {
       if (TURNS.includes(c.state) || c.taskId) continue;
       const lead = this.leadOf(c);
@@ -698,7 +699,7 @@ export class BranchLooks {
     const waits = [...(this.waiting.get(project.id)?.values() ?? [])].flatMap((w) => (w.by && this.leadOf(w.by.chat)?.chat.id === chat.id ? [w.by.at] : []));
     if ([...waits, ...this.pushed.filter((l) => l.chatId === chat.id).map((l) => l.pushedAt)].some((at) => at >= work.at && at < work.next)) return true;
     if (timesIn(chat, deps.task).some((t) => t.from <= last.at && (!t.to || t.to >= last.at))) return true;
-    const may = () => !this.held(lead) && this.tellsUntil(chat, { chat, agent: last.agent!, at: last.at }, Date.parse(last.at), work.agents) <= deps.now() && !TURNS.includes(chat.state);
+    const may = () => !this.held(lead) && !shared.endsFull && this.tellsUntil(chat, { chat, agent: last.agent!, at: last.at }, Date.parse(last.at), work.agents) <= deps.now() && !TURNS.includes(chat.state);
     // The look at a branch of before can take these reports too: then nothing is left to ask here.
     if (waits.length || !may()) return false;
 
@@ -731,7 +732,7 @@ export class BranchLooks {
     store.atomic(() => {
       store.putBranchTried(key, sum, start.at);
       this.put(start);
-      if (asks) this.shared.spend();
+      if (asks) this.shared.spend(!!start.order);
       store.keep(); // on the disk, also when the power goes
     });
     this.shared.tell();
