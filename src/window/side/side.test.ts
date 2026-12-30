@@ -163,6 +163,40 @@ test('a side turns to the terminal while the chat waits there, not while he writ
   expect(go([[100, true], [500, false], [1_000, true], [5_000, false]], { by: 'him', at: 0 })).toEqual(['him', 'him', 'him', null]);
 });
 
+test('a side shows the question of the app about his trust before the terminal, unless he turned it, and leaves at once when that is gone, but not from under his words', () => {
+  const go = (steps: [now: number, trusts: boolean, x?: { waits?: boolean; writes?: boolean }][], from = UNTURNED) => {
+    let t = from;
+    return steps.map(([now, trusts, { waits = trusts, writes = false } = {}]) => (t = turnOf(t, { waits, trusts, writes, now })).by);
+  };
+  // After it his last choice counts again, without a look at the terminal; a menu of the CLI that comes then turns it there.
+  expect(go([[0, true], [9_000, true], [9_100, false], [9_500, false, { waits: true }]])).toEqual(['trust', 'trust', null, 'app']);
+  // It also comes first when the CLI said before only that something waits there.
+  expect(go([[0, false, { waits: true }], [100, true]])).toEqual(['app', 'trust']);
+  // He went to the terminal himself.
+  expect(go([[0, true], [9_000, true]], { by: 'him', at: 0 })).toEqual(['him', 'him']);
+  // He was writing to it when he pressed Trust.
+  expect(go([[0, true], [100, false, { writes: true }], [9_000, false, { writes: true }], [9_100, false]])).toEqual(['trust', 'trust', 'trust', null]);
+});
+
+test('a chat that asks for his trust opens on the question of the app; where that cannot be answered, on its terminal', () => {
+  vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('ResizeObserver', class {});
+  const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
+  const opens = (last: string | null, x: { chat?: Partial<Chat>; project?: object; offline?: true } = {}) => {
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'side:face' ? last : null) });
+    const c = chat('one', { state: 'starting', runs: 'screen', accountId: 'acc', cwd: '/x', asksTrust: { since: ago(1), first: false }, ...x.chat });
+    const { app } = modelOf({ chats: [c], accounts, projects: [{ id: 'p', name: 'Shop', repoPath: '/x', ...x.project }] as unknown as AppState['projects'], ownScreen: { claude: true, gemini: true } as AppState['ownScreen'] });
+    const s = { model: new Model(app, {}, new Set(), NOW, {}, x.offline), room: [300, 900], width: 520, draft: null, tasks: {}, goOn: {} } as unknown as SideProps;
+    const html = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id }, c }));
+    return [/aria-pressed="true"[^>]*>(Chat|Terminal)/.exec(html)?.[1], html.includes('Trust the project Shop?')];
+  };
+  for (const last of [null, '"terminal"', '"chat"']) expect([last, opens(last)]).toEqual([last, ['Chat', true]]);
+  expect(opens(null, { project: { tooWide: true } })[0]).toBe('Terminal');
+  expect(opens(null, { offline: true })).toEqual(['Terminal', false]);
+  expect(opens(null, { chat: { asksTrust: undefined, screenWaits: 'It asks first.' } })).toEqual(['Terminal', false]);
+  vi.unstubAllGlobals();
+});
+
 test('a side that waits in its terminal says so once, and names the tab', () => {
   vi.stubGlobal('document', { activeElement: null });
   vi.stubGlobal('ResizeObserver', class {});
