@@ -77,16 +77,16 @@ export function TaskSide({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) 
   const own: MenuItem[] = [
     ...(t.status === 'open'
       ? [
-          { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !chats.some((c) => !['stopped', 'idle', 'finished_unread', 'crashed'].includes(c.state)), onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
-          ...(two ? [] : [{ label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: finishing.asking || !!finishing.kept, onPick: () => finishing.setAsking(true) }]),
+          { label: 'Stop everyone', title: 'Stops every chat in this branch', disabled: !chats.some((c) => !['stopped', 'idle', 'finished_unread', 'crashed'].includes(c.state)), onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
+          ...(two ? [] : [{ label: 'Finish branch', title: 'Asks first, and checks that nothing would be lost', disabled: finishing.asking || !!finishing.kept, onPick: () => finishing.setAsking(true) }]),
           'line' as const,
         ]
       : []),
     ...(started ? [{ label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => setRecording(true) }] : []),
   ];
-  if (t.status === 'done' && t.worktreePath) own.unshift({ label: 'Reopen task', title: 'Its worktree is still there', disabled: finishing.busy, onPick: finishing.reopen }, 'line');
+  if (t.status === 'done' && t.worktreePath) own.unshift({ label: 'Reopen branch', title: 'Its worktree is still there', disabled: finishing.busy, onPick: finishing.reopen }, 'line');
   const items = withOpen(own, opens);
-  const kind = { open: 'Task', done: 'Finished task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status];
+  const kind = { open: 'Branch', done: 'Finished branch', suggested: 'Suggested branch', dismissed: 'Dismissed branch' }[t.status];
   const head = two ? pairHead(s, two, t.pair!.made ? 'two' : 'one') : { name: t.name, who: <span className="t-kind">{`${kind} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}</span> };
   return (
     <Frame
@@ -262,7 +262,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
           <div>
             {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
             {r && <Asked s={s} r={r} t={t} />}
-            {empty && !!chats.length && <p className="s-none">The app knows of no order in this task yet.</p>}
+            {empty && !!chats.length && <p className="s-none">The app knows of no order in this branch yet.</p>}
             {!empty && <Changed s={s} t={t} r={r} merging={merging} onRead={setChanges} />}
             <div className="t-folds">
               {r && !empty && (
@@ -310,7 +310,7 @@ function Notes({ t, m, pulling: { pull, mine, why } }: { t: Task; m: Merging['m'
   const sent = mine ? '' : mine === false ? 'The pull request was open already, so yours was not sent. ' : 'The pull request may not have the last title and text that you wrote here. ';
   return (
     <div className="t-by">
-      <p>{pull?.merged ? `When it is found in ${t.baseBranch} there, you can finish the task.` : `All of it is on the remote. ${sent}Its chats stay for changes; push again after them.`}</p>
+      <p>{pull?.merged ? `When it is found in ${t.baseBranch} there, you can finish the branch here.` : `All of it is on the remote. ${sent}Its chats stay for changes; push again after them.`}</p>
       {!m.link && !pull && <CopyBranch name={m.branch} />}
       {!pull && why && <p>{why}</p>}
     </div>

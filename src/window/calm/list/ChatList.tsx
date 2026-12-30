@@ -222,7 +222,7 @@ export function ChatList(props: ChatListProps) {
               {pieceRow(p, { open: isOpen(p.key), parent: id, siblings: g.pieces })}
             </Fragment>
           ))}
-        {open && !g.pieces.length && !n && <p className="wl-note">No open tasks or chats.</p>}
+        {open && !g.pieces.length && !n && <p className="wl-note">No open branches or chats.</p>}
         {open && n > 0 && (
           <div className="wl-row wl-older" data-lit={props.history === g.id || undefined}>
             {g.older.length > 0 ? arrow(older, olderOpen, `older work in ${g.name}`, olderOpen ? 'Hide them' : 'Show those that are still in the app here') : <i />}

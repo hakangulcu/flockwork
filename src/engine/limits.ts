@@ -548,10 +548,10 @@ export class AtLimit {
       this.moveAfterMerge(chat);
       return this.atLimitText(chat, { resetsAt, model });
     }
-    const why = `The task is being merged: "${chat.name}" waits to move until the merge is done.`;
+    const why = `The branch is being merged: "${chat.name}" waits to move until the merge is done.`;
     this.setLimit(chat, r, resetsAt, cut, why, model);
     this.moveAfterMerge(chat);
-    this.host.note(chat, 'The task is being merged; waiting to move to another account until the merge is done.');
+    this.host.note(chat, 'The branch is being merged; waiting to move to another account until the merge is done.');
     return why;
   }
 
@@ -1247,7 +1247,7 @@ export class AtLimit {
       if (host.closing()) return 'The app is closing.';
       const done = host.doneText(chat, by ? [by] : []);
       if (done) return done;
-      if (!by && host.heldByMerge(chat)) return 'The task is being merged: write to its implementer again in a moment.';
+      if (!by && host.heldByMerge(chat)) return 'The branch is being merged: write to its implementer again in a moment.';
       const stoppedMeanwhile = chat.state === 'stopped' && (state !== 'stopped' || chat.stoppedAt !== stoppedAt);
       return stoppedMeanwhile ? `The user stopped "${chat.name}".` : null;
     };

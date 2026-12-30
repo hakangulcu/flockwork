@@ -120,7 +120,7 @@ describe('openNewChat', () => {
     expect(await cancelled('create_task')).toEqual([null, null, 'create_task finish_task', 0]);
     expect(await cancelled('open_chat')).toEqual([null, null, 'create_task open_chat remove_chat finish_task', 0]);
     expect(await cancelled('open_chat', 'working')).toEqual(['c1', null, 'create_task open_chat', 1]); // its turn has begun: it stays
-    const stays = 'Cancelled, but the task “Dark mode” was made already and stays. Finish it if you do not need it.';
+    const stays = 'Cancelled, but the branch “Dark mode” was made already and stays. Finish it if you do not need it.';
     expect(await cancelled('create_task', '', false)).toEqual([null, stays, 'create_task finish_task', 0]);
     expect(await cancelled('create_task', '', true, true)).toEqual([null, stays, 'create_task', 0]); // another chat works in it
   });

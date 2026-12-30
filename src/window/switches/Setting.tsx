@@ -17,7 +17,7 @@ export function leftOf(mix: MixState, product: string, saved: boolean, draft: bo
   if (saved) {
     if (draft) return null;
     const runs = mix.run?.is === 'running' || mix.run?.is === 'waits';
-    return { words: [`When you save, ${runs ? `${product} stops and the folder of Switches goes` : `the folder of Switches for ${product} goes`}. No task and no branch is touched.`], stays: false };
+    return { words: [`When you save, ${runs ? `${product} stops and the folder of Switches goes` : `the folder of Switches for ${product} goes`}. Your branches stay as they are.`], stays: false };
   }
   if (mix.doing === 'merge') return { words: [`${product} merges now. The folder of Switches goes after that.`], stays: false };
   if (mix.doing) return null;

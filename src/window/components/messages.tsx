@@ -23,7 +23,7 @@ export const VERB: Record<MessageKind, string> = {
   tell: 'told',
   interrupt: 'interrupted',
   open_chat: 'opened',
-  new_task: 'suggested a task',
+  new_task: 'suggested a branch',
   user: 'wrote to',
   note: 'noted to',
   shell: '', // never sent to the window

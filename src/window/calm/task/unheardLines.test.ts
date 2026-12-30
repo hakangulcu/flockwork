@@ -152,7 +152,7 @@ it('stands whole and once below the first line, after what stops the merge and b
   const two = found([real, open]);
   // In one line, without the signs of Markdown; a link stays the text that it is.
   const { html, body } = drawn({ step: 'conflict', conflicts: ['src/b.ts'] }, two);
-  expect(words(body)).toMatch(/It conflicts with main .* src\/b\.ts .*Never tried for real\. “ Not tried for real: see split\.ts and \[this\]\(https:\/\/example\.com\)\. No card was charged\.” .*Can still go wrong\. “Two people can refund it twice\.” .*No test run was seen .*Your task Price rounding changed a\.ts too/);
+  expect(words(body)).toMatch(/It conflicts with main .* src\/b\.ts .*Never tried for real\. “ Not tried for real: see split\.ts and \[this\]\(https:\/\/example\.com\)\. No card was charged\.” .*Can still go wrong\. “Two people can refund it twice\.” .*No test run was seen .*Your branch Price rounding changed a\.ts too/);
   expect(words(html).split('Two people can refund it twice').length).toBe(2);
   for (const step of ['ready', 'pushed', 'blocked', 'waits', 'landed'] as const) expect(words(drawn({ step, blocker: { text: 'It is at work', items: [], fix: '', ask: null } }, two).html).split('Two people can refund it twice').length).toBe(2);
   // One of two that build both answers of a question: with all of that at once nothing on its page leads to a merge, a push or a pull request.

@@ -51,7 +51,7 @@ export function hereOf(model: Model, t: Task): Here[] {
     });
 }
 
-const WHAT = { tasks: 'task', main: 'chat' };
+const WHAT = { tasks: 'branch', main: 'chat' };
 const files = (x: Pick<Here, 'files' | 'fileCount'>): string => (x.fileCount === 1 ? `${fileOf(x.files[0]!)} too` : `${x.fileCount} of the same files`);
 const did = (h: Here): string => (h.kind === 'folder' ? 'write in the same folder at the same time' : `changed ${files(h)}${h.kind === 'main' ? ", in the project's main folder" : ''}`);
 const whoIs = (h: Here): string => (h.kind === 'folder' ? h.name : `your ${WHAT[h.kind]} ${h.name}`);
@@ -163,13 +163,13 @@ export function rowOf(x: Item, t: Pick<Task, 'id' | 'baseBranch'>, boxed: boolea
   const sent = (p ?? b)?.told;
   const told = sent ? `, told to ${name.chat(sent.chatId)} at ${clock(sent.at)}${sent.same ? '' : ', changed since then'}` : '';
   if (p) {
-    const of = p.taskId ? `, from your task ${name.task(p.taskId)}, which is not open any more` : p.mine ? ', not from a task here' : '';
+    const of = p.taskId ? `, from your branch ${name.task(p.taskId)}, which is not open any more` : p.mine ? ', not from a branch in the app' : '';
     const into = p.into === t.baseBranch ? '' : `, into ${titleOf(p.into)}`;
     return { who: p.mine ? 'You' : personOf(p.by), title: titleOf(p.title), gist: up(shares(p, 'changes', { near: true })), under: `${p.draft ? 'Draft pull request' : 'Pull request'} #${p.number}, open since ${clock(p.since)}, last change ${clock(p.changed)}${into}${of}${told}` };
   }
   if (b) {
     const one = b.commitCount === 1 && !b.more ? b.commits[0]! : null;
-    const from = one?.taskId ? (one.taskId === t.id ? ', from this task' : `, from your task ${name.task(one.taskId)}`) : '';
+    const from = one?.taskId ? (one.taskId === t.id ? ', from this branch' : `, from your branch ${name.task(one.taskId)}`) : '';
     const by = [...new Set(b.commits.map((c) => personOf(c.by)))];
     const others = b.more || b.commitCount > b.commits.length; // whose these are is not known here
     const pull = one ? one.pull : cameFrom(b)?.pull;
@@ -181,7 +181,7 @@ export function rowOf(x: Item, t: Pick<Task, 'id' | 'baseBranch'>, boxed: boolea
       under: `${one ? `On ${titleOf(b.branch)} since this began` : `By ${others ? `${by.slice(0, 3).join(', ')} and maybe others` : named(by)}`}${withPull}${from}${told}`,
     };
   }
-  const what = { tasks: 'Your task on this Mac, not merged yet', main: 'Your chat on this Mac', folder: 'Your chats on this Mac' }[h!.kind];
+  const what = { tasks: 'Your branch on this Mac, not merged yet', main: 'Your chat on this Mac', folder: 'Your chats on this Mac' }[h!.kind];
   return { who: h!.name, title: '', gist: up(did(h!)), under: `${what}, since ${clock(h!.since)}` };
 }
 

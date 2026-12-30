@@ -156,7 +156,7 @@ it('works in the folder of a task, where the task\'s rules count, and in no othe
   expect(await ended({ cwd: task.worktreePath!, cli: 'agy' })).toContain('run without a screen');
   const other = path.join(h.dataDir, 'other');
   git(h.repo, 'worktree', 'add', '-q', '--detach', other);
-  expect(await ended({ cwd: other })).toContain('no task of the app works in');
+  expect(await ended({ cwd: other })).toContain('belongs to no branch of the app');
 });
 
 it('takes the account by name, by CLAUDE_CONFIG_DIR, else the main one, and keeps to the rules', async () => {

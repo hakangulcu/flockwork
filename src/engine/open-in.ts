@@ -107,8 +107,8 @@ export class Opener {
     let target = real(dir); // absolute, so it never reads as an option or an address
     if (file !== undefined) {
       const at = real(path.join(target, file)); // where a link leads
-      if (!inside(at, target)) throw new Error(`${file} leads out of the folder of its task, so it was not opened.`);
-      if (!statSync(at, { throwIfNoEntry: false })?.isFile()) throw new Error(`${file} is not in the folder of its task now.`);
+      if (!inside(at, target)) throw new Error(`${file} leads out of the folder of its branch, so it was not opened.`);
+      if (!statSync(at, { throwIfNoEntry: false })?.isFile()) throw new Error(`${file} is not in the folder of its branch now.`);
       if (what === 'editor' && !(opensAsFile(file) && opensAsFile(at))) throw new Error(`${file} is only shown in Finder: an editor could open other folders with it.`);
       target = at;
     }

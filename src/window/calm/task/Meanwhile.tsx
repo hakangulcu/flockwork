@@ -123,7 +123,7 @@ export function Others({ model, t, run, x, boxed, tells, onTell, onGo }: OthersP
         )}
         {here?.thing && (
           <button className="s-link" onClick={() => onGo(here.thing!)}>
-            Open the {here.thing.kind === 'task' ? 'task' : 'chat'}
+            Open the {here.thing.kind === 'task' ? 'branch' : 'chat'}
           </button>
         )}
         {!here && tells && (

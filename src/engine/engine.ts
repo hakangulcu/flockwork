@@ -307,7 +307,8 @@ const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back with
 const PAST_MESSAGES_MS = 3 * 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
 const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'get_live', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
-const LEFT_TASK = 'A chat went on without this task';
+const LEFT = 'A chat went on without this branch';
+const WAS_LEFT = /^A chat went on without this (?:branch|task)\b/; // it was called a task before
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
 // The folder of a found project that is gone: one of these, or one above.
 const folderOfFound = (id: Id, cwds: string[]): string | null => {
@@ -3313,7 +3314,7 @@ export class Engine {
   }
 
   private assertNoMix(cwd: string): void {
-    if (this.mixes.holds(cwd)) throw new Error(`No chat works in the folder where the tasks of a project lie together: ${cwd}. Open it in a task, or in the project.`);
+    if (this.mixes.holds(cwd)) throw new Error(`No chat works in the folder where the branches of a project lie together: ${cwd}. Open it in a branch, or in the project.`);
   }
 
   private asksFirst(chat: Chat, r: Runtime): void {
@@ -3336,7 +3337,7 @@ export class Engine {
     if (t) return t;
     const gone = this.removedTasks.get(id);
     if (gone) this.project(gone.projectId); // throws
-    throw new Error(`No task ${id}`);
+    throw new Error(`No branch ${id}`);
   }
 
   // What another chat, or a message to a removed one, is told.
@@ -4753,16 +4754,16 @@ export class Engine {
   // does for this one, writes nothing.
   private busyBeside(chat: Chat, task: Task): string | null {
     const setup = this.setups.get(task.id);
-    if (setup) return 'The setup command of this task still runs.';
-    if (this.landing.has(task.id) || this.checking.has(task.id) || this.finishing.has(task.id)) return 'This task is being merged, pushed or finished.';
+    if (setup) return 'The setup command of this branch still runs.';
+    if (this.landing.has(task.id) || this.checking.has(task.id) || this.finishing.has(task.id)) return 'This branch is being merged, pushed or finished.';
     const dir = task.worktreePath!;
     for (const c of this.chats.values()) {
       if (c.taskId !== task.id && !inside(c.cwd, dir)) continue;
-      if (c.shell) return 'Your own command still runs in this task.';
+      if (c.shell) return 'Your own command still runs in this branch.';
       if (c === chat) continue;
       const r = this.runtimes.get(c.id);
       const works = c.openElsewhere || c.found ? c.state === 'working' : !!r && (r.agents.working > 0 || r.aside || r.starting || r.interrupting || !!c.stopping || (r.inTurn && c.state !== 'waiting_for_chat'));
-      if (works) return `"${plainName(c.name)}" is still at work in this task.`;
+      if (works) return `"${plainName(c.name)}" is still at work in this branch.`;
     }
     return null;
   }
@@ -5165,7 +5166,7 @@ export class Engine {
     const over = () => this.doneText(chat, opts.why === 'limit' ? this.chats.values() : []);
     const done = over();
     if (done) throw new Error(done);
-    if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its implementer again in a moment.');
+    if (this.heldByMerge(chat)) throw new Error('The branch is being merged: move its implementer again in a moment.');
     if (opts.why === 'user') {
       if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
       if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
@@ -5209,7 +5210,7 @@ export class Engine {
       if (this.chats.get(chat.id) !== chat) throw new Error(`"${chat.name}" is no longer in the app.`);
       const doneAfter = over();
       if (doneAfter) throw new Error(doneAfter);
-      if (this.heldByMerge(chat)) throw new Error('The task is being merged: move its implementer again in a moment.');
+      if (this.heldByMerge(chat)) throw new Error('The branch is being merged: move its implementer again in a moment.');
       if (!wasStopped && chat.state === 'stopped') throw new Error(`"${chat.name}" was stopped while moving.`);
       const freshTo = this.accounts.get(toAccount.id);
       if (!freshTo) throw new Error(`No account ${toAccount.id}`);
@@ -6157,9 +6158,10 @@ export class Engine {
     return task ? this.taskClosed(task, readers) : null;
   }
 
+  // For the user it is a branch; the chats know it as a task.
   private taskClosed(task: Task, readers: Iterable<Chat> = []): string | null {
     const ends = this.finishing.has(task.id) ? 'finishing' : task.status === 'done' ? 'done' : null;
-    return ends && `${this.allSee(task, readers) ? `Task "${task.name}"` : 'Its task'} is ${ends}.`;
+    return ends && `${![...readers].length ? `Branch "${task.name}"` : this.allSee(task, readers) ? `Task "${task.name}"` : 'Its task'} is ${ends}.`;
   }
 
   private allSee(task: Task, readers: Iterable<Chat>): boolean {
@@ -6557,7 +6559,7 @@ export class Engine {
     if (!c) throw new ToolError('Unknown chat.');
     const refused = this.toolRefusal(chatId);
     if (refused) throw new ToolError(refused);
-    if (c.state === 'stopped') throw new ToolError(this.doneText(c) ?? STOPPED_YOU);
+    if (c.state === 'stopped') throw new ToolError(this.doneText(c, [c]) ?? STOPPED_YOU);
     return c;
   }
 
@@ -7776,12 +7778,12 @@ export class Engine {
       throw new ToolError(`Refused: ${refusal}.`);
     }
     this.assertRunnable(account, (m) => new ToolError(m));
-    const closed = task && this.taskClosed(task);
+    const closed = task && this.taskClosed(task, [caller]);
     if (closed) throw new ToolError(closed);
     if (args.coder) {
       if (!task) throw new ToolError('Refused: only a chat in a task can be its coder. Name the task with taskId (list_chats lists them).');
       try {
-        this.assertCanCode(task);
+        this.assertCanCode(task, 'task');
       } catch (err) {
         throw new ToolError(err instanceof Error ? err.message : String(err));
       }
@@ -7916,7 +7918,7 @@ export class Engine {
           const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, args.reason);
           this.tasks.set(task.id, task);
           this.saveTask(task);
-          this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${args.reason}`.slice(0, 200));
+          this.notify(caller, `${caller.name} suggests a branch`, `${task.name}: ${args.reason}`.slice(0, 200));
           return { text: `Suggested the task "${task.name}" (id ${task.id}).${why}` };
         }
       }
@@ -7941,7 +7943,7 @@ export class Engine {
     }
     this.tasks.set(task.id, task);
     this.saveTask(task);
-    this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${reason}`.slice(0, 200));
+    this.notify(caller, `${caller.name} suggests a branch`, `${task.name}: ${reason}`.slice(0, 200));
     return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.${why}` };
   }
 
@@ -8095,7 +8097,7 @@ export class Engine {
 
   private taskRecord(project: Project, name: string, baseBranch: string, status: Task['status'], suggestedBy: Id | null, reason: string | null): Task {
     const trimmed = name.trim();
-    if (!trimmed) throw new Error('A task needs a name.');
+    if (!trimmed) throw new Error('A branch needs a name.');
     const badName = nameProblem(trimmed);
     if (badName) throw new Error(badName);
     return {
@@ -8136,13 +8138,13 @@ export class Engine {
     task.log = [...task.log, { at: this.iso(), level, text }].slice(-200);
   }
 
-  // Throws the reason a new coder cannot join this task, if there is one.
-  private assertCanCode(task: Task): void {
+  // Throws the reason a new coder cannot join this task, if there is one. it: as a chat reads it, else as the user does.
+  private assertCanCode(task: Task, it: 'branch' | 'task' = 'branch'): void {
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
     if (coder) {
-      throw new Error(`Refused: "${coder.name}" already answers for the code in task "${task.name}". One chat answers for the code in a task; ask it, or suggest a new task.`);
+      throw new Error(`Refused: "${coder.name}" already answers for the code in ${it} "${task.name}". One chat answers for the code in a ${it}; ask it, or ${it === 'task' ? 'suggest a new task' : 'start a new branch'}.`);
     }
-    if (task.status !== 'open' || !task.worktreePath) throw new Error(`Refused: task "${task.name}" has no worktree to write code in${task.status === 'done' ? ' (it is done)' : ''}.`);
+    if (task.status !== 'open' || !task.worktreePath) throw new Error(`Refused: ${it} "${task.name}" has no worktree to write code in${task.status === 'done' ? ' (it is done)' : ''}.`);
   }
 
   // Makes the task's worktree and opens it. The task is saved only once its worktree exists: a failure leaves nothing half made.
@@ -8278,9 +8280,9 @@ export class Engine {
   }
 
   private assertNotFinishing(task: Task): void {
-    if (this.checking.has(task.id) || this.finishing.has(task.id)) throw new Error(`Task "${task.name}" is already finishing.`);
+    if (this.checking.has(task.id) || this.finishing.has(task.id)) throw new Error(`Branch "${task.name}" is already finishing.`);
     const l = this.landing.get(task.id);
-    if (l) throw new Error(`Task "${task.name}" is being ${l.what === 'merge' ? 'merged' : 'pushed'}: wait until that is done, or cancel it.`);
+    if (l) throw new Error(`Branch "${task.name}" is being ${l.what === 'merge' ? 'merged' : 'pushed'}: wait until that is done, or cancel it.`);
   }
 
   // Finish: checks that nothing would be lost, and only then stops the task's chats, removes its worktree and marks it
@@ -8288,10 +8290,10 @@ export class Engine {
   private async finishTask(task: Task, opts: Pick<Extract<WindowCommand, { type: 'finish_task' }>, 'deleteIgnored' | 'anyway'>, kept: Task | null = null): Promise<FinishResult> {
     this.both.assertNoneCloses(task);
     this.assertNotFinishing(task);
-    if (task.status === 'suggested') throw new Error('Start or dismiss a suggested task; there is nothing to finish.');
-    if (task.status === 'dismissed') throw new Error(`Task "${task.name}" was dismissed; there is nothing to finish.`);
+    if (task.status === 'suggested') throw new Error('Start or dismiss a suggested branch; there is nothing to finish.');
+    if (task.status === 'dismissed') throw new Error(`Branch "${task.name}" was dismissed; there is nothing to finish.`);
     // A done task whose worktree was kept can be finished again, e.g. once its branch is pushed.
-    if (task.status === 'done' && (!task.worktreePath || opts.anyway)) throw new Error(`Task "${task.name}" is already done.`);
+    if (task.status === 'done' && (!task.worktreePath || opts.anyway)) throw new Error(`Branch "${task.name}" is already done.`);
     this.checking.add(task.id);
     const closed = this.both.closes(task);
     const forOther = !!kept;
@@ -8303,10 +8305,10 @@ export class Engine {
       const setup = this.setups.get(task.id);
       if (setup) {
         // Nothing it started may still run in the worktree when it is removed.
-        await setup.end(`Stopped the setup command "${setup.command}": the task was finished.`);
+        await setup.end(`Stopped the setup command "${setup.command}": the branch was finished.`);
         await setup.done;
       }
-      await this.endShells((id) => this.chats.get(id)?.taskId === task.id, 'The task was finished');
+      await this.endShells((id) => this.chats.get(id)?.taskId === task.id, 'The branch was finished');
       // One that went on elsewhere meanwhile is not stopped, so that the second look sees it work.
       const goesOn = (c: Chat) => !!check && c.openElsewhere && c.state === 'working';
       const what = this.allSee(task, this.chats.values()) ? `the task "${task.name}"` : 'its task'; // chats that wait for these read it
@@ -8375,7 +8377,7 @@ export class Engine {
     await this.codeChecks.get(task.id);
     const project = this.project(task.projectId);
     const { worktreePath } = task;
-    if (!worktreePath) return { removed: false, text: 'The task had no worktree.', warnings: [], blockers: [], ignored: [], checkedAt: this.iso() };
+    if (!worktreePath) return { removed: false, text: 'The branch had no worktree.', warnings: [], blockers: [], ignored: [], checkedAt: this.iso() };
     this.assertTrusted(project);
     await this.endLook();
     const out = await this.inTrusted(project, () =>
@@ -8397,7 +8399,7 @@ export class Engine {
   }
 
   private keptOpen(task: Task, out: FinishOutcome, chats: string): FinishResult {
-    const text = task.status === 'done' ? out.text : `${out.text} The task stays open. ${chats}`;
+    const text = task.status === 'done' ? out.text : `${out.text} The branch stays open. ${chats}`;
     this.taskLog(task, 'warning', text);
     this.saveTask(task);
     return { task: { ...task }, removed: false, text, blockers: out.blockers, ignored: out.ignored, checkedAt: out.checkedAt };
@@ -8406,13 +8408,13 @@ export class Engine {
   // A done task goes on where it was, while its worktree and branch are still there.
   private async reopenTask(task: Task): Promise<Task> {
     this.assertNotFinishing(task);
-    if (task.status !== 'done') throw new Error(`Only a done task can be reopened; "${task.name}" is ${task.status}.`);
+    if (task.status !== 'done') throw new Error(`Only a done branch can be reopened; "${task.name}" is ${task.status}.`);
     const project = this.project(task.projectId);
     this.checking.add(task.id);
     try {
       const there = !!task.worktreePath && !!task.branch && (await canReopen(project.repoPath, task.worktreePath, task.branch));
       this.task(task.id); // throws when its project was removed meanwhile
-      if (!there) throw new Error(`"${task.name}" cannot be reopened: its worktree or branch is gone. Start a new task${task.branch ? ` from ${task.branch}` : ''} instead.`);
+      if (!there) throw new Error(`"${task.name}" cannot be reopened: its worktree or its branch in git is gone. Start a new branch${task.branch ? ` from ${task.branch}` : ''} instead.`);
       task.status = 'open';
       const { groupId } = task;
       comeBack(project, this.onMap(project), task, this.itsChats(task));
@@ -8429,8 +8431,8 @@ export class Engine {
   /* ---------- a task's branch on its way into the base ---------- */
 
   private branchOf(task: Task): TaskBranch {
-    if (task.status !== 'open') throw new Error(`Task "${task.name}" is not open.`);
-    if (!task.worktreePath || !task.branch) throw new Error(`Task "${task.name}" has no worktree.`);
+    if (task.status !== 'open') throw new Error(`Branch "${task.name}" is not open.`);
+    if (!task.worktreePath || !task.branch) throw new Error(`Branch "${task.name}" has no worktree.`);
     return { repoPath: this.project(task.projectId).repoPath, worktreePath: task.worktreePath, branch: task.branch, baseBranch: task.baseBranch, codeWorktreePath: task.codeWorktreePath };
   }
 
@@ -8463,7 +8465,7 @@ export class Engine {
     const plain = (p: string) => p.replace(/^\/private(?=\/)/, '');
     const own = task!.worktreePath;
     const dir = chat?.cwd ?? own;
-    if (!dir) throw new Error(`Task "${task!.name}" has no worktree.`);
+    if (!dir) throw new Error(`Branch "${task!.name}" has no worktree.`);
     const root = own && inside(plain(dir), plain(own)) ? own : dir; // a chat found outside can be in a folder of it, or elsewhere
     if (isLinked(root, this.worktreesDir) || !inside(real(dir), real(root))) throw new Error(`The folder of "${(chat ?? task!).name}" is a link now, so it was not opened: ${dir}`);
     if (root === own && !(await listWorktrees(this.project(task!.projectId).repoPath)).some((w) => w.path === real(own))) throw new Error(`git does not know the worktree of "${task!.name}" at ${own}.`);
@@ -8559,7 +8561,7 @@ export class Engine {
         task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
         chats: () => [...this.chats.values(), ...this.removed.values()],
         worktreesOf: (task) => this.worktreesOf(task),
-        leftOf: (task) => task.log.filter((l) => l.text.startsWith(LEFT_TASK)).length,
+        leftOf: (task) => task.log.filter((l) => WAS_LEFT.test(l.text)).length,
       },
       of,
       how,
@@ -8588,7 +8590,7 @@ export class Engine {
     this.branchOf(task);
     this.assertTrusted(this.project(task.projectId));
     const coder = this.chat(chatId);
-    if (task.coderChatId !== chatId) throw new Error(`"${coder.name}" does not write the code of this task any more. Look at it again.`);
+    if (task.coderChatId !== chatId) throw new Error(`"${coder.name}" does not write the code of this branch any more. Look at it again.`);
     return coder;
   }
 
@@ -8632,7 +8634,7 @@ export class Engine {
     const asked = JSON.stringify([shown, title, text]);
     const runs = this.openingPulls.get(task.id);
     if (runs?.asked === asked) return runs.run;
-    if (runs) throw new Error('A pull request of this task is being opened just now, with what you sent before. This was not sent.');
+    if (runs) throw new Error('A pull request of this branch is being opened just now, with what you sent before. This was not sent.');
     const run = this.makePull(task, shown, title, text).finally(() => this.openingPulls.delete(task.id));
     this.openingPulls.set(task.id, { asked, run });
     return run;
@@ -8968,7 +8970,7 @@ export class Engine {
     const project = this.project(task.projectId);
     this.assertTrusted(project);
     const other = what === 'merge' && [...this.tasks.values()].find((t) => t.projectId === task.projectId && this.landing.get(t.id)?.what === 'merge');
-    if (other) throw new Error(`Task "${other.name}" is being merged: wait until that is done.`);
+    if (other) throw new Error(`Branch "${other.name}" is being merged: wait until that is done.`);
     const stop = new AbortController();
     let ended = () => {};
     this.landing.set(task.id, { what, stop, done: new Promise((r) => (ended = r)) });
@@ -9074,7 +9076,7 @@ export class Engine {
     const busy = this.coderBusy(task);
     if (busy) throw new Error(`${busy}: ask it when it is done.`);
     const here = `on branch ${branch} in ${worktreePath}`;
-    const end = `Then tell me in a sentence what you did. Do not change ${task.baseBranch} itself and do not push: I do that from the task's panel.`;
+    const end = `Then tell me in a sentence what you did. Do not change ${task.baseBranch} itself and do not push: I do that from the branch's panel.`;
     const text = {
       // Its code can lie on another branch or in a worktree that it made (mergeState says so). With only that said, chats took in the commits of related tasks.
       commit:
@@ -9107,7 +9109,7 @@ export class Engine {
     chat.tasks = [...before, ...(taskId ? [{ id: taskId, from }] : [])];
     Object.assign(chat, { taskId, cwd });
     if (!was || was.id === taskId) return;
-    this.taskLog(was, 'info', `${LEFT_TASK}: "${chat.name}".`);
+    this.taskLog(was, 'info', `${LEFT}: "${chat.name}".`);
     this.saveTask(was);
   }
 
@@ -9197,7 +9199,7 @@ export class Engine {
     }
     const done = this.doneText(chat);
     if (done) throw new Error(done);
-    if (this.heldByMerge(chat)) throw new Error('The task is being merged: write to its implementer again in a moment.');
+    if (this.heldByMerge(chat)) throw new Error('The branch is being merged: write to its implementer again in a moment.');
     const refused = commandRefusal(text, this.runtime(chat.id).refusedCommands);
     if (refused) throw new Error(refused);
     if (!text.trim() && !pasted.length) throw new Error('Write a message or add an image.');
@@ -9224,7 +9226,7 @@ export class Engine {
     const asks = this.assertMayWork(chat);
     if (asks) await asks;
     if (!r.proc && !existsSync(chat.cwd)) {
-      throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
+      throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed its worktree)' : ''}.`);
     }
     if (!r.proc) this.assertRunnable(this.accountOf(chat));
     this.userWord(chat, r, text);
@@ -9614,7 +9616,7 @@ export class Engine {
       Object.assign(project, { found: false, baseBranch: branch ?? project.baseBranch });
       this.store.putProject(project);
       this.emit({ type: 'project', project: { ...project } });
-      return { chat: taken, said: `${project.name} is a project of yours now.${noRepo ? ' Its folder is no git repository: chats work there, but tasks need one.' : ''}` };
+      return { chat: taken, said: `${project.name} is a project of yours now.${noRepo ? ' Its folder is no git repository: chats work there, but a new branch needs one.' : ''}` };
     } finally {
       this.goingOnIn.splice(this.goingOnIn.indexOf(project.id), 1);
       this.tidyFound(); // it did not work: a project made for it leaves
@@ -9980,7 +9982,7 @@ export class Engine {
     for (let ends; (ends = this.both.stopIn(project.id)); ) await ends;
     const tasks = [...this.tasks.values()].filter((t) => t.projectId === project.id);
     const finishing = tasks.find((t) => this.finishing.has(t.id));
-    if (finishing) throw new Error(`Task "${finishing.name}" is finishing: remove the project when that is done.`);
+    if (finishing) throw new Error(`Branch "${finishing.name}" is finishing: remove the project when that is done.`);
     const landing = tasks.find((t) => this.landing.has(t.id));
     if (landing) this.assertNotFinishing(landing); // throws
     const mix = this.mixes.leave(project);
@@ -10055,7 +10057,7 @@ export class Engine {
     }
     // The heir works where the master works: in the same task, or shared for a shared master.
     if (to.projectId !== from.projectId || to.taskId !== from.taskId) {
-      throw new Error(`"${to.name}" is not in the same place as "${from.name}": hand over to a chat ${from.taskId ? 'in the same task' : 'that is shared too'}.`);
+      throw new Error(`"${to.name}" is not in the same place as "${from.name}": hand over to a chat ${from.taskId ? 'in the same branch' : 'that is shared too'}.`);
     }
     if (this.onlyAnswers(to)) throw new Error(noManager(to));
     if (to.state === 'stopped' || to.state === 'crashed') throw new Error(`"${to.name}" is ${to.state}: hand over to a chat that runs.`);
@@ -10589,8 +10591,8 @@ export class Engine {
       }
       case 'start_suggested_task': {
         const task = this.task(cmd.taskId);
-        if (this.starting.has(task.id)) throw new Error(`Task "${task.name}" is already starting.`);
-        if (task.status !== 'suggested') throw new Error(`Task "${task.name}" is not a suggestion waiting to start.`);
+        if (this.starting.has(task.id)) throw new Error(`Branch "${task.name}" is already starting.`);
+        if (task.status !== 'suggested') throw new Error(`Branch "${task.name}" is not a suggestion waiting to start.`);
         // Marked before anything waits: a second Start, or a Dismiss, is refused while it starts.
         this.starting.add(task.id);
         try {
@@ -10613,8 +10615,8 @@ export class Engine {
       }
       case 'dismiss_task': {
         const task = this.task(cmd.taskId);
-        if (this.starting.has(task.id)) throw new Error(`Task "${task.name}" is starting; it cannot be dismissed now.`);
-        if (task.status !== 'suggested') throw new Error(`Only a suggested task can be dismissed; "${task.name}" is ${task.status}.`);
+        if (this.starting.has(task.id)) throw new Error(`Branch "${task.name}" is starting; it cannot be dismissed now.`);
+        if (task.status !== 'suggested') throw new Error(`Only a suggested branch can be dismissed; "${task.name}" is ${task.status}.`);
         this.leavesMap(task, 'dismissed');
         this.taskLog(task, 'info', 'Dismissed by the user.');
         this.saveTask(task);
@@ -10683,7 +10685,7 @@ export class Engine {
         return this.askCoder(this.task(cmd.taskId), cmd.job);
       case 'open_chat': {
         // An empty task id is not "shared": it would open the chat in the project's main checkout, outside every task.
-        if (typeof cmd.taskId === 'string' && !cmd.taskId.trim()) throw new Error('The task id is empty: name a task, or none for a shared chat.');
+        if (typeof cmd.taskId === 'string' && !cmd.taskId.trim()) throw new Error('The branch id is empty: name a branch, or none for a shared chat.');
         const project = this.ownProject(cmd.projectId);
         const account = this.accounts.get(cmd.accountId);
         if (!account) throw new Error(`No account ${cmd.accountId}`);
@@ -10693,8 +10695,8 @@ export class Engine {
         const badName = nameProblem(cmd.name.trim());
         if (badName) throw new Error(badName);
         const task = cmd.taskId ? this.tasks.get(cmd.taskId) : null;
-        if (cmd.taskId && (!task || task.projectId !== project.id)) throw new Error(`No task ${cmd.taskId} in this project`);
-        if (task && task.status !== 'open') throw new Error(`Task "${task.name}" is ${task.status === 'suggested' ? 'not started yet' : task.status}: open chats in an open task.`);
+        if (cmd.taskId && (!task || task.projectId !== project.id)) throw new Error(`No branch ${cmd.taskId} in this project`);
+        if (task && task.status !== 'open') throw new Error(`Branch "${task.name}" is ${task.status === 'suggested' ? 'not started yet' : task.status}: open chats in an open branch.`);
         const closed = task && this.taskClosed(task);
         if (closed) throw new Error(closed);
         const parent = cmd.parentId ? this.chat(cmd.parentId) : null; // throws when it is not in the app
@@ -10703,7 +10705,7 @@ export class Engine {
         const refused = cmd.firstMessage && commandRefusal(cmd.firstMessage);
         if (refused) throw new Error(refused);
         if (cmd.coder) {
-          if (!task) throw new Error('Only a chat in a task can answer for the code.');
+          if (!task) throw new Error('Only a chat in a branch can answer for the code.');
           this.assertCanCode(task);
         }
         if (account.provider === 'local' && cmd.permissionMode === 'auto') {
@@ -11205,7 +11207,7 @@ export class Engine {
   private openTaskForImport(taskId: Id | null): Task | null {
     if (!taskId) return null;
     const task = this.tasks.get(taskId);
-    if (!task || task.status !== 'open') throw new Error(`Continue chats in an open task.`);
+    if (!task || task.status !== 'open') throw new Error(`Continue chats in an open branch.`);
     const closed = this.taskClosed(task);
     if (closed) throw new Error(closed);
     return task;
@@ -11258,8 +11260,8 @@ export class Engine {
     const holder = this.importHolder(account.id, item.sessionId);
     if (holder) throw new Error(`That chat is already in the app: "${holder.name}".`);
     if (item.coder) {
-      if (!task) throw new Error('Only a chat inside a task can answer for the code.');
-      if (task.coderChatId) throw new Error(`Task "${task.name}" already has an implementer.`);
+      if (!task) throw new Error('Only a chat inside a branch can answer for the code.');
+      if (task.coderChatId) throw new Error(`Branch "${task.name}" already has an implementer.`);
     }
     const existing = listed.find((e) => e.accountId === account.id && e.sessionId === item.sessionId);
     if (!existing) throw new Error(`No chat ${item.sessionId} on ${account.name}`);
@@ -11287,7 +11289,7 @@ export class Engine {
     // Again after the wait: a second import of the same session may have made its chat meanwhile.
     const taken = this.importHolder(account.id, item.sessionId);
     if (taken) throw new Error(`That chat is already in the app: "${taken.name}".`);
-    if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has an implementer.`);
+    if (item.coder && task?.coderChatId) throw new Error(`Branch "${task.name}" already has an implementer.`);
 
     const target = prepareImportTarget(account, existing, stays ? null : task, !!item.forkOpen, this.home);
     const { policy } = this.rulesFor(project.id, taskId, ...places);

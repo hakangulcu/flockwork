@@ -178,7 +178,7 @@ async function gitProblem(): Promise<string | null> {
 function notRepo(repo: string, err: string): string {
   const trust = /git config --global --add safe\.directory .+/.exec(err)?.[0];
   if (trust) return `${repo} belongs to another user of this Mac, so git does nothing in it. If you trust what is in it, run \`${trust}\` in a terminal, then try again.`;
-  if (/not a git repository/i.test(err)) return `${repo} is not a git repository. Chats in tasks need one for their worktrees.`;
+  if (/not a git repository/i.test(err)) return `${repo} is not a git repository. Branches need one for their worktrees.`;
   return `git could not read ${repo}: ${err.split('\n')[0]}`;
 }
 
@@ -191,7 +191,7 @@ export async function repoProblem(repo: string): Promise<string | null> {
   if (!below.out) return null;
   // Chats, the setup command and the files to copy all run in the worktree's root, so it would not be this folder.
   const root = (await git(repo, ['rev-parse', '--show-toplevel'])).out;
-  return `${repo} is a folder inside the repository ${root}. Add that folder instead: tasks work in the whole repository.`;
+  return `${repo} is a folder inside the repository ${root}. Add that folder instead: branches work in the whole repository.`;
 }
 
 // The branches git knows here, newest commit first: local ones (remote null) and fetched remote ones.
@@ -352,7 +352,7 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   const base = spec.baseBranch.trim();
   const badName = await branchNameProblem(base);
   if (badName) throw new Error(badName);
-  if (!existsSync(repo)) throw new Error(`There is no folder ${repo}, so the task cannot have its own worktree.`);
+  if (!existsSync(repo)) throw new Error(`There is no folder ${repo}, so the branch cannot have its own worktree.`);
   const readable = await git(repo, ['rev-parse', '--git-dir']);
   if (!readable.ok) throw new Error(notRepo(repo, readable.err));
   const limits = { ...GIT_LIMITS, ...spec.limits };
@@ -1129,7 +1129,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     });
   };
   // Another press asks for it then, so the words of this one's buttons would be wrong.
-  const [again, anyway] = spec.forOther ? ['try again', 'close the task with its worktree kept'] : ['press Finish again', 'choose Finish anyway'];
+  const [again, anyway] = spec.forOther ? ['try again', 'close the branch with its worktree kept'] : ['press Finish again', 'choose Finish anyway'];
   const landIt = (branch: string) => (remote ? `Push ${branch}, or merge it into ${base}.` : `Merge ${branch} into ${base}.`);
   for (const w of toCheck) {
     const shown = w === own ? 'the worktree' : `the worktree at ${w.path}`;
@@ -1161,7 +1161,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
         blockers.push({
           text: `${shown} has submodules, and git removes no worktree with submodules${work.length ? '. Not committed, or on no remote branch, in them' : ''}`,
           items: some(work),
-          fix: `${work.length ? `Commit and push what you need of that, in ${w.path}. ` : ''}${spec.forOther ? 'The task can also be closed with its worktree left to you' : 'Finish anyway closes the task and leaves the worktree to you'}.`,
+          fix: `${work.length ? `Commit and push what you need of that, in ${w.path}. ` : ''}${spec.forOther ? 'The branch can also be closed with its worktree left to you' : 'Finish anyway closes the branch and leaves the worktree to you'}.`,
         });
       }
       if (w.locked) blockers.push({ text: `${shown} is locked in git`, items: [], fix: `Run \`git worktree unlock ${w.path}\` in ${repo}.` });

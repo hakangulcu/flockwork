@@ -693,9 +693,9 @@ it('two chats at the same work: each side reads what the other one did', () => {
   });
   const model = new Model(s.app!, s.transcripts, new Set(), NOW);
   const says = (of: Parameters<typeof sameWorkOf>[1]) => sameWorkOf(model, of).map((l) => l.text.replace(/, since .*/, ''));
-  expect(says(a)).toEqual([`Task ${b.name} (“${coder.name}”) changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`, `“${lone.name}” changed the same file in the project's main folder: a.ts`]);
-  expect(says(b)).toEqual([`Task ${a.name} changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`]);
-  expect(says(lone)).toEqual([`Task ${a.name} changed the same file and is not merged yet: a.ts`]);
+  expect(says(a)).toEqual([`Branch ${b.name} (“${coder.name}”) changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`, `“${lone.name}” changed the same file in the project's main folder: a.ts`]);
+  expect(says(b)).toEqual([`Branch ${a.name} changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`]);
+  expect(says(lone)).toEqual([`Branch ${a.name} changed the same file and is not merged yet: a.ts`]);
   // With the day, when that is not today.
   expect(sameWorkOf(model, a).map((l) => /since (.*?)\d+:/.exec(l.text)?.[1])).toEqual(['', 'Tue ']);
 });

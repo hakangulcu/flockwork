@@ -29,7 +29,7 @@ const MAKING = 'both-making:'; // setting: what is being made (Making), by the i
 const PAIR = 'both-pair:'; // setting: a pair that was made (Made), by the same id
 export const CLOSED = 'Closed: the chat waits for no answer any more.'; // what stands as the answer of a question that nobody answered
 export const CLOSED_THERE = 'Closed on its screen.';
-export const ANSWERED = 'You answered it, so no second task was made.';
+export const ANSWERED = 'You answered it, so no second branch was made.';
 
 type Step = NonNullable<ChatBoth['making']>['step'];
 
@@ -128,10 +128,10 @@ export interface BothDeps {
 
 const WHY = {
   provider: 'Only a chat of Claude can be copied.',
-  coder: 'This chat does not write the code of a task.',
+  coder: 'This chat does not write the code of a branch.',
   parts: 'It asks more than one thing.',
   options: 'There are no two answers to choose from.',
-  pair: 'This task is one of two already.',
+  pair: 'This branch is one of two already.',
   trust: 'You have not trusted this project yet.',
   session: 'This chat has no session yet that could be copied.',
 } as const satisfies Partial<Record<BothWhy, string>>;
@@ -259,7 +259,7 @@ export class Both {
 
   private closed(chatId: Id, item: Extract<TranscriptItem, { type: 'question_answered' }>): void {
     const job = this.jobs.get(chatId);
-    if (job?.requestId === item.requestId && !job.over) job.stop.abort(new Error(item.text === CLOSED || item.text === CLOSED_THERE ? 'The question was closed, so no second task was made.' : ANSWERED));
+    if (job?.requestId === item.requestId && !job.over) job.stop.abort(new Error(item.text === CLOSED || item.text === CLOSED_THERE ? 'The question was closed, so no second branch was made.' : ANSWERED));
     if (this.asking.get(chatId)?.requestId !== item.requestId) return;
     this.asking.delete(chatId);
     this.failed.delete(chatId);
@@ -320,7 +320,7 @@ export class Both {
     const { account, agents, busy, cannot, refused } = this.deps.around(chat, task);
     if (account?.provider !== 'claude') return plain('provider');
     if (!task || task.status !== 'open' || !chat.isCoder || task.coderChatId !== chat.id || !task.worktreePath || !task.branch) return plain('coder');
-    if (chat.cwd !== task.worktreePath || (task.codeWorktreePath && task.codeWorktreePath !== task.worktreePath && task.codeWorktreePath !== a.folder)) return { why: 'coder', says: "Its code lies in another folder than the task's." };
+    if (chat.cwd !== task.worktreePath || (task.codeWorktreePath && task.codeWorktreePath !== task.worktreePath && task.codeWorktreePath !== a.folder)) return { why: 'coder', says: "Its code lies in another folder than the branch's." };
     const questions = this.deps.asks(chat.id)?.questions ?? [];
     if (questions.length !== 1 || questions[0]!.multiSelect) return questions.length === 1 ? { why: 'parts', says: 'More than one of its answers can be chosen.' } : plain('parts');
     if (new Set(questions[0]!.options.map((o) => o.label)).size < 2) return plain('options');
@@ -346,7 +346,7 @@ export class Both {
     const no = this.whyNot(chat, this.asking.get(chatId)!);
     this.lookSoon();
     if (no) throw new Error(no.says);
-    if (chat.taskId && this.closing.has(chat.taskId)) throw new Error('This task is being finished.');
+    if (chat.taskId && this.closing.has(chat.taskId)) throw new Error('This branch is being finished.');
     const [mine, other] = [here, there].map((label) => open.questions[0]!.options.find((o) => o.label === label));
     if (!mine || !other || mine.label === other.label) throw new Error('Choose two different answers of the question.');
     const job: Job = { chatId, projectId: chat.projectId, requestId, here, there, since: this.deps.now(), step: 'task', copyId: null, stop: new AbortController(), over: false, done: undefined as never };
@@ -402,7 +402,7 @@ export class Both {
         this.deps.log(`building both answers of chat ${chat.id.slice(0, 8)} failed: ${appError(err)}`);
         this.failed.set(chat.id, { requestId: job.requestId, at: this.deps.now(), says });
         if (this.deps.task(first.id) === first && err instanceof SetupFailed) {
-          this.deps.taskLog(first, 'warning', `No second task was made for "${answer}": ${output || err.output}`);
+          this.deps.taskLog(first, 'warning', `No second branch was made for "${answer}": ${output || err.output}`);
           this.deps.saveTask(first);
         }
       }
@@ -572,7 +572,7 @@ export class Both {
       return null;
     } catch (err) {
       this.deps.log(`taking back a second task failed: ${appError(err)}`);
-      const says = `The folder ${m.place?.path ?? 'of the second task'} could not be taken back (${say(err).replace(/\.$/, '')}). The app tries again when it starts.`;
+      const says = `The folder ${m.place?.path ?? 'of the second branch'} could not be taken back (${say(err).replace(/\.$/, '')}). The app tries again when it starts.`;
       const first = this.deps.known(m.firstTask);
       if (!m.told && m.place && first) {
         this.write(Object.assign(m, { told: true }));
@@ -640,7 +640,7 @@ export class Both {
 
   other(task: Task): Task {
     const other = task.pair && this.deps.task(task.pair.other);
-    if (!other) throw new Error('This task is not one of two.');
+    if (!other) throw new Error('This branch is not one of two.');
     return other;
   }
 

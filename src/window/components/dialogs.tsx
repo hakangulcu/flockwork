@@ -20,7 +20,7 @@ import { outsideChats, type Outside } from './outside';
 import { idOf, nameFrom, noAccountHere, openNewChat, takeBack, taskOfPlace, type Made } from './newChat';
 import { NewChatForm } from '../calm/dialogs/NewChat';
 import '../calm/dialogs/dialogs.css';
-import { NEXT } from '../state/pages';
+import { IT, NEXT } from '../state/pages';
 import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
@@ -141,7 +141,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
     if (busy) return;
     if (!projectId) return setError('Choose the project it works in.');
     if (none || !acc) return setError(none?.text ?? 'No account is offered here.');
-    if (place === '+' && !called) return setError('Say what it should do, in words: the new task and its branch are named after it.');
+    if (place === '+' && !called) return setError('Say what it should do, in words: the new branch is named after it.');
     setBusy(true);
     setError('');
     try {
@@ -187,23 +187,23 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   const coderOf = model.chat(placeTask?.coderChatId);
   const happens =
     (place === '+'
-      ? `${writes ? 'It writes code' : 'It only reads, and the task is made for it'}, on a new branch from ${base || 'the base branch'}.`
+      ? `${writes ? 'It writes code' : 'It only reads'}, on a new branch from ${base || 'the base branch'}.`
       : writes
         ? `It writes the code of ${placeTask!.name}, on its branch.`
         : coderOf
-          ? `It only reads. ${coderOf.name} writes the code of this task.`
+          ? `It only reads. ${coderOf.name} writes the code of this branch.`
           : canCode
             ? `It only reads. Nobody writes the code of ${placeTask!.name} now: tick ${NEXT ? 'Writes the code' : 'Answers for the code'} under More choices if it should.`
-            : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '') + (inTask ? ` On the map it stands in the task ${inTask.name}.` : '');
+            : 'It only reads and answers. To change code, start it on a new branch.') + (name.trim() ? ` It is called ${name.trim()}.` : '') + (inTask ? ` On the map it stands in the task ${inTask.name}.` : '');
   const places: Option<string>[] = [
     { value: '', label: 'On its own', note: 'Only reads' },
-    { value: '+', label: 'A new task', note: 'Writes code on its own branch' },
+    { value: '+', label: `A new ${IT}`, note: 'Writes code in a worktree of its own' },
     ...openTasks.map((t, i) => ({ value: 't:' + t.id, label: `In ${t.name}`, note: t.coderChatId ? 'Only reads' : undefined, line: i === 0 })),
     ...managers.map((c, i) => ({ value: c.id, label: `Under ${c.name}`, note: c.taskId ? model.task(c.taskId)?.name : 'Only reads', line: i === 0 })),
   ];
 
-  const title = place === '+' ? 'New task' : 'New chat';
-  const placeName = where === '+' ? 'a new task' : (under?.name ?? placeTask?.name ?? 'on its own');
+  const title = place === '+' ? `New ${IT}` : 'New chat';
+  const placeName = where === '+' ? `a new ${IT}` : (under?.name ?? placeTask?.name ?? 'on its own');
   const placeValue = where === '' || under || openTasks.some((t) => 't:' + t.id === where) || where === '+' ? where : '';
   const toProject = (id: Id) => {
     setPicked(id);
@@ -235,7 +235,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
         notes={blocked}
         branch={
           place === '+' && projectId ? (
-            there ? `The first try made the task already, on a branch from ${base}. Start uses it.` : <BranchPicker start run={run} from={{ projectId }} value={base} onChange={(b) => setBases((all) => ({ ...all, [projectId]: b }))} />
+            there ? `The first try made the branch already, from ${base}. Start uses it.` : <BranchPicker start run={run} from={{ projectId }} value={base} onChange={(b) => setBases((all) => ({ ...all, [projectId]: b }))} />
           ) : null
         }
       />
@@ -361,7 +361,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
             {place === '+' && projectId && (
               <div className="says w">
                 {there ? (
-                  `The first try made the task already, on a branch from ${base}. Start uses it.`
+                  `The first try made the branch already, from ${base}. Start uses it.`
                 ) : (
                   <>
                     Its branch starts from <BranchPicker start run={run} from={{ projectId }} value={base} onChange={(b) => setBases((all) => ({ ...all, [projectId]: b }))} />
@@ -375,7 +375,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
             {canCode && (
               <Check className="w" checked={coder} onChange={(e) => setCoder(e.target.checked)}>
                 Answers for the code
-                <small>The one chat that writes code in this task, in its worktree. Every other chat reads only: its edit tools are off.</small>
+                <small>The one chat that writes code in this branch, in its worktree. Every other chat reads only: its edit tools are off.</small>
               </Check>
             )}
             {isGemini && !writes && <p className="note w">Reads only: the app refuses its edits, but this edit block is not checked for Gemini yet.</p>}
@@ -706,8 +706,8 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay, 
               menu="Where in the project"
               label="Place"
               value={taskObj ? task : ''}
-              shown={taskObj ? `in ${taskObj.name}` : 'outside its tasks'}
-              options={[{ value: '', label: 'Outside its tasks' }, ...tasks.map((t, i) => ({ value: t.id, label: `In ${t.name}`, line: i === 0 }))]}
+              shown={taskObj ? `in ${taskObj.name}` : 'outside its branches'}
+              options={[{ value: '', label: 'Outside its branches' }, ...tasks.map((t, i) => ({ value: t.id, label: `In ${t.name}`, line: i === 0 }))]}
               onChoose={(to) => {
                 if (proj) setPicked({ projectId: proj, taskId: to });
                 setCoder(false);
@@ -839,7 +839,7 @@ export function RemoveProjectDialog({ model, project, onClose, onRemove }: { mod
       {commands.length > 0 && <p>Your {commands.length === 1 ? 'command' : 'commands'} {commands.join(', ')} still {commands.length === 1 ? 'runs' : 'run'} in it and {commands.length === 1 ? 'ends' : 'end'} too.</p>}
       {trees.length > 0 && (
         <p>
-          {trees.length === 1 ? 'The worktree of its open task stays' : `The worktrees of its ${trees.length} open tasks stay`} on disk:{' '}
+          {trees.length === 1 ? 'The worktree of its open branch stays' : `The worktrees of its ${trees.length} open branches stay`} on disk:{' '}
           <code>{folders.map(shortPath).join(', ')}</code>
         </p>
       )}
@@ -976,9 +976,9 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
             </Field>
             <div className="w">
               <div className="says">
-                New tasks start from <BranchPicker start run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />
+                New branches start from <BranchPicker start run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />
               </div>
-              <p className="note">Each task works on a branch and a copy of its own. Adding the project changes nothing in the folder.</p>
+              <p className="note">Each branch has a copy of the code of its own. Adding the project changes nothing in the folder.</p>
             </div>
           </>
         )}

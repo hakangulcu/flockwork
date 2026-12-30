@@ -54,7 +54,7 @@ describe('the search', () => {
     const best = (typed: string) => find(all, typed).find((g) => g.is === 'do')?.rows[0]?.action;
     const { id, name } = app.projects.find((p) => !p.found)!;
     expect(best(`trust ${name}`)).toEqual({ type: 'settings', place: `p:${id}`, line: 'trust' });
-    for (const typed of ['branches', 'looks']) expect(best(typed)).toMatchObject({ type: 'settings', line: 'set_unheard', section: 'chats' });
+    for (const typed of ['warnings', 'looks']) expect(best(typed)).toMatchObject({ type: 'settings', line: 'set_unheard', section: 'chats' });
     for (const section of ['limits', 'permissions', 'look', 'projects']) expect(best(section)).toEqual({ type: 'settings', section });
     expect(find(all, '').flatMap((g) => g.rows).some((x) => x.action?.type === 'settings' && x.action.line)).toBe(false); // too many to look through
   });

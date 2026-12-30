@@ -138,7 +138,7 @@ const DAYS: Record<string, MixState> = {
   empty: { ...usual, folder: null, commit: null, baseAt: null, tasks: [], setup: null, run: { ...RUNS, is: 'off', at: null, address: null } },
   one: { ...usual, tasks: [task('dark', true)] },
   twelve: { ...usual, tasks: [...usual.tasks.slice(0, 6), ...MORE.map((t, i) => task(t.id, i % 2 === 0)), ...usual.tasks.slice(6)] },
-  problem: { ...usual, problem: 'Another commit (1a2b3c4) is checked out in the folder. Keep what you need of it on a branch (`git branch <name> 1a2b3c4`), then take the folder away and switch the tasks on again.' },
+  problem: { ...usual, problem: 'Another commit (1a2b3c4) is checked out in the folder. Keep what you need of it on a branch (`git branch <name> 1a2b3c4`), then take the folder away and switch the branches on again.' },
   stays: { ...usual, off: true, run: { ...RUNS, is: 'off', at: null, address: null }, loses: ['uploads/a.png', 'data/shop.sqlite'] }, // see Settings
   loses: { ...usual, loses: ['uploads/a.png', 'data/shop.sqlite'] },
 };

@@ -22,7 +22,7 @@ export interface GoOn {
 // In the head of a found chat: go on with it here. One that is still open has two ways.
 export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn }) {
   const copies = model.account(c.accountId).provider === 'claude';
-  const reads = `With all that was said, on its real screen. Here it reads only: code is written by the implementer of a task. ${inAuto('It runs', model.app.policy)}`.trim();
+  const reads = `With all that was said, on its real screen. Here it reads only: code is written by the implementer of a branch. ${inAuto('It runs', model.app.policy)}`.trim();
   if (c.closedAt) {
     return (
       <RequestButton key="here" requestKey={`${c.id}:here`} kind="filled" disabled={goOn.busy} title={reads} onPress={() => goOn.onContinue(c.id)}>
@@ -243,7 +243,7 @@ export function History({ model, view, busy, onContinue, onRemove, onRemoveAll, 
           <button className="lnk" onClick={onImport}>
             Import chats
           </button>{' '}
-          has the older ones too, and can put several into a task at once.
+          has the older ones too, and can put several into a branch at once.
         </p>
       </div>
       {shows && (

@@ -15,8 +15,8 @@ it('a task of a project that he has not trusted asks for that first, with the qu
   const create = { type: 'create_task', projectId, name: 'x' } as const;
 
   const { name, repoPath } = app.projects.find((p) => p.id === projectId)!;
-  expect(askBefore(of({}), create)).toMatchObject({ projectId, question: `Trust the project ${name}?`, holds: 'One answer for this task and all later ones of this project.', done: `You trust ${name}.` });
-  expect(askBefore(of({}, 2), { type: 'ask_coder', taskId, job: 'commit' })).toMatchObject({ holds: 'One answer for this task, the 2 chats that wait and all later ones of this project.', done: `You trust ${name}. 2 chats start now.` });
+  expect(askBefore(of({}), create)).toMatchObject({ projectId, question: `Trust the project ${name}?`, holds: 'One answer for this branch and all later ones of this project.', done: `You trust ${name}.` });
+  expect(askBefore(of({}, 2), { type: 'ask_coder', taskId, job: 'commit' })).toMatchObject({ holds: 'One answer for this branch, the 2 chats that wait and all later ones of this project.', done: `You trust ${name}. 2 chats start now.` });
   expect(askBefore(of({}), { type: 'finish_task', taskId })).not.toBeNull();
   expect([of({}), of({ otherFolder: true })].map((m) => askBefore(m, create)!.again)).toEqual([undefined, expect.stringContaining('not the folder that you trusted')]);
 
@@ -72,7 +72,7 @@ it('sends his trust only once he gave it in the question, when he asked for that
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const model = new Model(app, {});
   const ask = ownAsk(model, { ...app.projects.find((p) => !p.found)!, trusted: undefined })!;
-  expect(ask.holds).toBe('One answer for all tasks and chats of this project.');
+  expect(ask.holds).toBe('One answer for all branches and chats of this project.');
   let shown: { said(yes: boolean): void } | null = null;
   const asks = inTurn((x) => (shown = x));
   const sent: unknown[] = [];

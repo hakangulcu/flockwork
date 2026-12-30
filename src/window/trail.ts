@@ -137,7 +137,7 @@ export function trailLines(trail: Trail, filter: TrailFilter, open: ReadonlyMap<
   return lines;
 }
 
-const VERB: Partial<Record<TrailKind, string>> = { ask: 'asked', tell: 'told', started: 'ran', opened: 'opened', interrupt: 'interrupted', task: 'suggested a task', command: 'ran', commit: 'ran', tool: 'used', said: 'you added', refused: 'not allowed', note: 'noted', error: 'failed' };
+const VERB: Partial<Record<TrailKind, string>> = { ask: 'asked', tell: 'told', started: 'ran', opened: 'opened', interrupt: 'interrupted', task: 'suggested a branch', command: 'ran', commit: 'ran', tool: 'used', said: 'you added', refused: 'not allowed', note: 'noted', error: 'failed' };
 // A call without a result, of a chat that waits for the user: it may run, or be what he is asked about.
 const isOpen = (s: TrailStep): boolean => s.state === 'waiting' && !isPart(s) && s.kind !== 'question' && s.kind !== 'permission';
 

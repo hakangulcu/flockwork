@@ -44,12 +44,12 @@ const BEFORE: Record<string, (ago: (min: number) => IsoTime) => Omit<ChatBoth, '
 };
 export const WHY: Record<BothWhy, string> = {
   provider: 'Only a chat of Claude can be copied.',
-  coder: 'This chat does not write the code of a task.',
+  coder: 'This chat does not write the code of a branch.',
   parts: 'It asks more than one thing.',
   options: 'There are no two answers to choose from.',
   agents: 'Its agent "Read the header" is still at work.',
-  busy: '"Reviewer" is still at work in this task.',
-  pair: 'This task is one of two already.',
+  busy: '"Reviewer" is still at work in this branch.',
+  pair: 'This branch is one of two already.',
   trust: 'You have not trusted this project yet.',
   session: 'This chat has no session yet that could be copied.',
   account: 'Claude Work is used up until 16:40.',

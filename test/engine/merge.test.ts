@@ -143,7 +143,7 @@ describe('without a remote', () => {
       write(repo, 'notes', 'mine\n');
       make();
       const said = await merge().then(() => 'merged', (e: Error) => e.message);
-      expect(said, name).toMatch(/^git stopped half-way\. main did not move, but these files of the task are already in your checkout: .*\. Press Merge again to finish\.\n/);
+      expect(said, name).toMatch(/^git stopped half-way\. main did not move, but these files of the branch are already in your checkout: .*\. Press Merge again to finish\.\n/);
       for (const f of ['changed', 'gone', 'new', 'file/in']) expect(said).toContain(`${name}/${f}`);
       expect(said).toMatch(why);
       expect(at('main')).toBe(before);

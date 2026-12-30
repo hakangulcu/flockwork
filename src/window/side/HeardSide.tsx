@@ -157,7 +157,7 @@ function Sum({ s, n, w, toWork }: Shows & { toWork(): void }) {
         <>
           {' · '}
           <button type="button" className="s-link" onClick={toWork}>
-            {plural(work, 'finished task')}
+            {plural(work, 'finished branch', 'finished branches')}
           </button>
         </>
       )}
@@ -330,7 +330,7 @@ function Work({ s, w }: Shows) {
               <path d="M2.5 7l2.6 2.8L10.5 3.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             <button type="button" className="h-name" disabled={!task} onClick={() => s.onGo({ kind: 'task', id: x.taskId })}>
-              <span>{literal(task?.name ?? 'A task that is gone')}</span>
+              <span>{literal(task?.name ?? 'A branch that is gone')}</span>
             </button>
             <span className="h-did">{is(x)}</span>
             <p className="h-says">

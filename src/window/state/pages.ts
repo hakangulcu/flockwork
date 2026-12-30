@@ -5,6 +5,7 @@ import { read, write } from './sizes';
 
 const KEY = 'look:earlier';
 export const NEXT = read(KEY) !== true;
+export const IT = NEXT ? 'branch' : 'task'; // what has a worktree: on the new map a task is what the user puts chats into
 if (NEXT && globalThis.document) document.documentElement.dataset.pages = 'new'; // the colours of all the rest, see calm/frame.css
 
 export function setEarlier(on: boolean): void {

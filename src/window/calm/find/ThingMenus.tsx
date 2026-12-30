@@ -35,10 +35,10 @@ export interface ProjectActs {
 }
 export const projectItems = (p: ProjectActs, id: Id): MenuItem[] => [
   { label: 'Show its map', onPick: () => p.onGo(id) },
-  ...(p.switches(id) ? [{ label: 'Switches', title: 'Try finished tasks together before anything is merged', onPick: () => p.onSwitches(id) }] : []),
+  ...(p.switches(id) ? [{ label: 'Switches', title: 'Try finished branches together before anything is merged', onPick: () => p.onSwitches(id) }] : []),
   ...(p.onNewChatIn ? [{ label: 'New chat in it', onPick: () => p.onNewChatIn!(id) }] : []),
   'line',
-  { label: 'Project settings', title: 'What its new tasks start from, and what its chats may do', onPick: () => p.onProjectSettings(id) },
+  { label: 'Project settings', title: 'What its new branches start from, and what its chats may do', onPick: () => p.onProjectSettings(id) },
   { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => p.onRecord(id) },
   ...(p.onRemoveProject ? (['line', { label: 'Remove it from the app', title: 'Its folder and its code stay as they are. It asks first if something is going on in it.', onPick: () => p.onRemoveProject!(id) }] as const) : []),
 ];

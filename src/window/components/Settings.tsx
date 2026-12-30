@@ -327,9 +327,9 @@ function LooksForUnheard({ u, run }: { u: UnheardSetting; run: Run }) {
   return (
     <Line
       setting="set_unheard"
-      words="When a task is ready, look for what nobody told you"
-      hint={u.fixed ? sentence(u.fixed) : (u.on ? `${way?.model ?? 'A model'} compares the agents' reports, the change and the commands with what you were told, once for each finished task, and again after a new report, a new commit or new words to you. It uses some of your limits. ${u.today} of ${u.most} today.` : 'The app asks no model by itself.')}
-      about={`It asks ${way ? `${way.model}, at ${way.effort} effort,` : 'a model'} on the account whose chat leads the task, and only for tasks that a Claude chat leads. At the list price of December 2026 the look at the change costs about $0.26 a task, a small task $0.02 to $0.04, and the reports about $0.04. It has no tools and changes nothing, and it never runs because of Night mode. What it finds in a report stands there exactly so. What it finds in the change it says in its own words, with a line that stands there exactly so. It can miss things: no line does not mean that all is told.`}
+      words="When a branch is ready, look for what nobody told you"
+      hint={u.fixed ? sentence(u.fixed) : (u.on ? `${way?.model ?? 'A model'} compares the agents' reports, the change and the commands with what you were told, once for each finished branch, and again after a new report, a new commit or new words to you. It uses some of your limits. ${u.today} of ${u.most} today.` : 'The app asks no model by itself.')}
+      about={`It asks ${way ? `${way.model}, at ${way.effort} effort,` : 'a model'} on the account whose chat leads the branch, and only for branches that a Claude chat leads. At the list price of December 2026 the look at the change costs about $0.26 a branch, a small branch $0.02 to $0.04, and the reports about $0.04. It has no tools and changes nothing, and it never runs because of Night mode. What it finds in a report stands there exactly so. What it finds in the change it says in its own words, with a line that stands there exactly so. It can miss things: no line does not mean that all is told.`}
     >
       {!u.fixed && (
         <>
@@ -442,7 +442,7 @@ function Main(props: SettingsProps) {
                 app.ownScreen[id]
                   ? `Each chat runs ${cli} as your terminal does: open it and type there.`
                   : `${cli} runs without a screen, and the app draws what it does. Choose this if its own screen gives trouble.`
-              } It counts for chats that start from now on.${app.ownScreen[id] && id === 'gemini' ? ' Chats in a task run without a screen: agy would ask in each new worktree whether you trust it.' : ''}`}
+              } It counts for chats that start from now on.${app.ownScreen[id] && id === 'gemini' ? ' Chats in a branch run without a screen: agy would ask in each new worktree whether you trust it.' : ''}`}
             >
               <Choose
                 menu={`Screen of ${name} chats`}
@@ -531,7 +531,7 @@ function Projects({ model, onGo }: { model: Model; onGo(place: string): void }) 
   const found = model.projects.filter((p) => p.found);
   return (
     <>
-      {model.ownProjects.map((p) => row(p.id, p.name, `New tasks start from ${p.baseBranch}${ownChoices(model, { level: 'project', projectId: p.id }) ? ', has choices of its own' : ''}`))}
+      {model.ownProjects.map((p) => row(p.id, p.name, `New branches start from ${p.baseBranch}${ownChoices(model, { level: 'project', projectId: p.id }) ? ', has choices of its own' : ''}`))}
       {!model.projects.length && <p className="note">There is no project yet. A project is a repository on this Mac that chats work in.</p>}
       <Seldom name="projects" what={`${found.length} ${found.length === 1 ? 'folder' : 'folders'} where a chat is open now`} lines={found.map((p) => ({ key: p.id, set: false, line: row(p.id, p.name, 'Here while a chat is open in it') }))} />
     </>
@@ -677,7 +677,7 @@ function ProjectPlace(props: SettingsProps & { id: Id }) {
       cards={[
         project.found
           ? { id: 'found', name: 'An open folder', body: <FoundLines p={project} run={run} onRemove={() => props.onRemoveProject(id)} /> }
-          : { id: 'new', name: 'New tasks', body: <ProjectLines p={project} draft={draft} run={run} /> },
+          : { id: 'new', name: 'New branches', body: <ProjectLines p={project} draft={draft} run={run} /> },
         ...(project.found ? [] : [{ id: 'trust', name: 'Trust', body: <TrustLine p={project} model={model} run={run} onTrust={props.onTrust} /> }]),
         ...ruleCards(p),
         ...(project.found && !tasks.length
@@ -685,7 +685,7 @@ function ProjectPlace(props: SettingsProps & { id: Id }) {
           : [
               {
                 id: 'tasks',
-                name: 'Tasks',
+                name: 'Branches',
                 body: (
                   <>
                     {!project.found && <Switches {...p} run={run} />}
@@ -716,7 +716,7 @@ function Tasks({ model, projectId, onGo }: { model: Model; projectId: Id; onGo(p
   return (
     <Seldom
       name="tasks"
-      what={`${list.length} open ${list.length === 1 ? 'task follows' : 'tasks follow'} what is set here`}
+      what={`${list.length} open ${list.length === 1 ? 'branch follows' : 'branches follow'} what is set here`}
       lines={list.map(({ t, own }) => ({
         key: t.id,
         set: own || list.length <= 5,
@@ -738,5 +738,5 @@ function TaskPlace(props: SettingsProps & { id: Id }) {
   const { model, run, id, onGo } = props;
   const rules = useRuleDraft(model, run, { level: 'task', taskId: id });
   const project = model.project(model.task(id)!.projectId);
-  return <Page {...props} place={`t:${id}`} sub={`A task in ${project?.name ?? 'a project'}. What you set here counts for this task only.`} drafts={[rules]} cards={ruleCards({ model, rules, onGo })} />;
+  return <Page {...props} place={`t:${id}`} sub={`A branch in ${project?.name ?? 'a project'}. What you set here counts for this branch only.`} drafts={[rules]} cards={ruleCards({ model, rules, onGo })} />;
 }

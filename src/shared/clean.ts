@@ -61,7 +61,7 @@ const FACTS: [RegExp, string][] = [
   [/ was started again\./, 'the chat was started again'],
   [/^The user (stopped|ended|removed) /, 'the user $1 the chat'],
   [/^The user handed /, 'the master role went to another chat'],
-  [/^Task .* is (finishing|done)\.$/s, 'its task is $1'],
+  [/^(?:Task|Branch) .* is (finishing|done)\.$/s, 'its branch is $1'],
   [/^It was lost when the app closed/, 'the app closed'],
   [/^Not delivered: this turn /, 'the turn answers an ask of that chat'],
 ];

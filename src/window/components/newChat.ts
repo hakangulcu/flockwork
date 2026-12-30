@@ -62,7 +62,7 @@ export function noAccountHere(model: Model, rules: Effective, projectId: Id, tas
   const by = rules.providers && usable.some((a) => !rules.providers!.ids.includes(a.provider)) ? rules.providers.level : (rules.accounts?.level ?? 'app');
   const [whose, place, or] =
     by === 'task' && taskId
-      ? [`The settings of ${model.task(taskId)?.name ?? 'this task'}`, `t:${taskId}`, ', or choose another place here']
+      ? [`The settings of ${model.task(taskId)?.name ?? 'this branch'}`, `t:${taskId}`, ', or choose another place here']
       : by === 'project'
         ? [`The settings of ${model.project(projectId)?.name ?? 'this project'}`, `p:${projectId}`, ', or choose another project here']
         : ['Your settings', '', ''];
@@ -92,9 +92,9 @@ export async function openNewChat(run: Send, form: NewChatForm, memo: Record<Id,
   let taskId: Id | null = place === '+' ? null : place;
   if (place === '+') {
     const made = memo[form.projectId];
-    if (made && made.base !== form.baseBranch) throw new Error(`The task is there already, on a branch from ${made.base ?? "the project's base branch"}.`);
+    if (made && made.base !== form.baseBranch) throw new Error(`The branch is there already, from ${made.base ?? "the project's base branch"}.`);
     taskId = made?.taskId ?? idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name, ...(form.baseBranch ? { baseBranch: form.baseBranch } : {}) }));
-    if (!taskId) throw new Error('The engine did not return the new task.');
+    if (!taskId) throw new Error('The engine did not return the new branch.');
     memo[form.projectId] = { taskId, name: made?.name ?? form.name, base: form.baseBranch };
   }
   if (cancelled()) return null;
@@ -129,5 +129,5 @@ export async function takeBack(run: Send, memo: Record<Id, Made>, used: (taskId:
     if (!done?.removed) stay.push(`“${name}”`);
   }
   if (!stay.length) return null;
-  return `Cancelled, but ${stay.length > 1 ? `the tasks ${stay.join(', ')} were made already and stay. Finish them` : `the task ${stay[0]} was made already and stays. Finish it`} if you do not need ${stay.length > 1 ? 'them' : 'it'}.`;
+  return `Cancelled, but ${stay.length > 1 ? `the branches ${stay.join(', ')} were made already and stay. Finish them` : `the branch ${stay[0]} was made already and stays. Finish it`} if you do not need ${stay.length > 1 ? 'them' : 'it'}.`;
 }

@@ -2,9 +2,7 @@
 import type { Chat, Id, Task } from '../../shared/protocol';
 import type { MenuItem } from '../components/parts';
 import { taskRun } from '../model';
-import { NEXT } from '../state/pages';
-
-const IT = NEXT ? 'branch' : 'task'; // on the new map a task is what the user puts chats into
+import { IT, NEXT } from '../state/pages';
 
 export interface TaskActs {
   onPickTask(id: Id): void;

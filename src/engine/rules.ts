@@ -76,7 +76,7 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
   return merged;
 }
 
-const LEVEL_NAME: Record<RuleLevel, string> = { app: 'app', project: 'project', task: 'task' };
+const LEVEL_NAME: Record<RuleLevel, string> = { app: 'app', project: 'project', task: 'branch' };
 
 // Why a chat on this account and provider may not be used, or null when it may.
 export function accountRefusal(

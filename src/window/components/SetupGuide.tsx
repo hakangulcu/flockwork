@@ -87,7 +87,7 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
   const claude = provider === 'claude';
   const main = claude ? '~/.claude' : '~/.gemini';
   const already = (x?: { linkedAlready: boolean }) => x?.linkedAlready && <Chip small>Linked already</Chip>;
-  const git = 'In a project that both use, “git branch” still shows all branches, and with them the names of tasks.';
+  const git = 'In a project that both use, “git branch” still shows all branches, also those of the other account.';
   return (
     <>
       <Line

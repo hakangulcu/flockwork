@@ -597,7 +597,7 @@ class Names {
     return this.once(`c:${c.id}`, c.name, async () => (await this.all.everApart(c)) || (!this.texts && this.byWords(c)), () => `A chat of ${dated(c.createdAt)}`, vendor.replace(/^./, (x) => x.toUpperCase()));
   }
   task(t: Task): Promise<Called> {
-    return this.once(`t:${t.id}`, t.name, async () => (await this.all.taskClosed(t)) || (!this.texts && this.wordsOfTask(t)), () => `A task of ${dated(t.createdAt)}`);
+    return this.once(`t:${t.id}`, t.name, async () => (await this.all.taskClosed(t)) || (!this.texts && this.wordsOfTask(t)), () => `A branch of ${dated(t.createdAt)}`);
   }
   // The app names the project of a chat outside after its folder, and some folders are named after an order.
   project(p: Project): Promise<Called> {
@@ -815,13 +815,13 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       texts: ask.texts,
       leftOut: { accounts: accountsLeft, projects: projectsLeft, orders: ordersLeft, tasks: tasksLeft, merges: left.merges },
     });
-    say(`# Record of work: ${task ? `task ${plain(nameOf(task.id, ''))}` : project ? `project ${plain(nameOf(project.id, ''))}` : 'everything'}`);
+    say(`# Record of work: ${task ? `branch ${plain(nameOf(task.id, ''))}` : project ? `project ${plain(nameOf(project.id, ''))}` : 'everything'}`);
     say(`\nOrders given ${ask.from ? `from ${clock(ask.from)}` : 'from the start'} to ${clock(ask.to ?? now)}. Written ${clock(now)} by Flockwork. All times are ${Intl.DateTimeFormat().resolvedOptions().timeZone}.\n`);
     if (somethingLeft) {
       const what = [accountsLeft && `${plural(accountsLeft, 'account')} kept separate`, projectsLeft && plural(projectsLeft, 'project that was removed from the app', 'projects that were removed from the app')].filter(Boolean).join(' and ');
       say(`**Something is left out.**${what ? ` It is of ${what}: what they had a part in is not here and not counted.` : ''}`);
       if (ordersLeft) say(`\n${plural(ordersLeft, 'order')} left out: ${ordersLeft === 1 ? 'its' : 'their'} account is not known, and it may be one that is kept separate.`);
-      if (tasksLeft) say(`\n${plural(tasksLeft, 'task')} without ${tasksLeft === 1 ? 'its' : 'their'} name and branch${left.merges ? `, and ${plural(left.merges, 'merge')} left out` : ''}: such an account had a part in ${tasksLeft === 1 ? 'it' : 'them'}, or may have had.`);
+      if (tasksLeft) say(`\n${plural(tasksLeft, 'branch', 'branches')} without ${tasksLeft === 1 ? 'its' : 'their'} name${left.merges ? `, and ${plural(left.merges, 'merge')} left out` : ''}: such an account had a part in ${tasksLeft === 1 ? 'it' : 'them'}, or may have had.`);
       say();
     }
     say(ask.texts ? 'With the texts: messages, answers, commands and file paths. What looks like a password, a key or the value of an environment variable is taken out.\n' : 'Without texts: only names, times, counts and tokens. A name that was made of the words of an order is not here either.\n');
@@ -899,7 +899,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
     for (const g of [...groups.values()].sort((a, b) => (a.entries[0]!.at < b.entries[0]!.at ? -1 : 1))) {
       const p = plain(nameOf(g.project, 'a project that is gone'));
       const [branch, base] = [await names.branch(g.task?.branch ?? null), await names.branch(g.task?.baseBranch ?? null)];
-      say(g.task ? `## ${called.get(g.task.id)?.label ? '' : 'Task '}${plain(nameOf(g.task.id, ''))}, in ${p}\n\nNow ${g.task.status}${branch ? `, on branch ${plain(branch)}${base ? ` from ${plain(base)}` : ''}` : ''}.\n` : `## Outside tasks, in ${p}\n`);
+      say(g.task ? `## ${called.get(g.task.id)?.label ? '' : 'Branch '}${plain(nameOf(g.task.id, ''))}, in ${p}\n\nNow ${g.task.status}${branch ? `, in git ${plain(branch)}${base ? ` from ${plain(base)}` : ''}` : ''}.\n` : `## Without a branch, in ${p}\n`);
       for (const e of g.entries) {
         if (e.merge) {
           const { task: t, head } = e.merge;

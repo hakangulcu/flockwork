@@ -173,5 +173,5 @@ it('gives no answer while both are being made: a press would end that, and the c
   const { over } = actsOf(day);
   const { requestId } = over('q').ask!;
   day.app.chats = day.app.chats.map((c): Chat => (c.id === 'q' ? { ...c, both: { requestId, can: true, making: { since: new Date(NOW).toISOString(), step: 'task' } } } : c));
-  expect(actsOf(day).over('q')).toMatchObject({ tone: 'asks', notes: ['Making the second task…'], presses: [], cut: [] });
+  expect(actsOf(day).over('q')).toMatchObject({ tone: 'asks', notes: ['Making the second branch…'], presses: [], cut: [] });
 });

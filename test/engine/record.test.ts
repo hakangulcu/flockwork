@@ -83,7 +83,7 @@ it('says who gave which work to whom, on which account, and what came of it, wit
   expect(r.of('merge')).toMatchObject([{ task: 'login', branch: 'task/fix-login', into: 'main' }]);
   expect(r.facts[0]).toMatchObject({ fact: 'record', version: 1, of: 'task', texts: false, leftOut: { accounts: 0, projects: 0, orders: 0, tasks: 0, merges: 0 } });
   expect(r.facts.at(-1)).toEqual({ fact: 'end', orders: 2, tokens: { input: 200, output: 40, atLeast: false }, ordersWithoutTokens: 0, turnsWithoutOrder: 0 });
-  expect(r.md).toContain('## Task Fix login, in Web app');
+  expect(r.md).toContain('## Branch Fix login, in Web app');
   expect(r.md.trimEnd().endsWith('*End of the record: 2 orders.*')).toBe(true);
   expect(r.md).toMatch(/the user gave an order to \*\*Lead\*\*\n\n- On Claude Work, opus\n- Result: done\. .*100 tokens in, 20 out\n- Did: 1 file changed \(\+2 −1 lines\); 1 command run \(1 failed\); 1 git command: commit, push\n/);
   expect(r.md).toMatch(/\*\*Lead\*\* asked \*\*Beta\*\*[^#]*- On Gemini, neon/);
@@ -215,7 +215,7 @@ it('leaves out what an account that is kept separate or a removed project had a 
   expect(r.of('order').map((o) => [o.by, o.to, o.text])).toEqual([['user', 'Lead', 'Fix the login '], ['user', 'Was there', 'After, in [left out]'], ['Lead', 'Beta', 'What is null? ']]);
   expect(r.facts[0]).toMatchObject({ leftOut: { accounts: 1, projects: 1, orders: 0, tasks: 1, merges: 1 } });
   expect(r.md).toContain('**Something is left out.** It is of 1 account kept separate and 1 project that was removed from the app');
-  expect(r.md).toContain('1 task without its name and branch, and 1 merge left out');
+  expect(r.md).toContain('1 branch without its name, and 1 merge left out');
   for (const x of ['Client', 'Old c', 'Before', '"name":"Was there"', '**Was there**', 'Fix login', 'fix-login']) expect(r.md + r.jsonl).not.toContain(x);
 
   const named = await record({ texts: true, also: ['s', 'old'] });

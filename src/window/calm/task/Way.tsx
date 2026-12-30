@@ -140,7 +140,7 @@ function Line({ s, r, l, answer }: { s: SideProps; r: Read; l: WayLine; answer?:
       case 'interrupt':
         return [<>{who(x.by)} interrupted {who(x.chatId)}</>, x.text];
       case 'task':
-        return [<>{who(x.by)} suggested a task</>, x.text];
+        return [<>{who(x.by)} suggested a branch</>, x.text];
       case 'command':
       case 'file':
       case 'tool':
