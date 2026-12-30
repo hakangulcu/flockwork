@@ -3,6 +3,7 @@
 import type { Chat, HeardOf, Id } from '../../shared/protocol';
 import { jobAt } from '../../shared/jobs';
 import type { Model } from '../model';
+import { sortOf } from './sorting';
 
 export type Thing =
   // seq: the line of its transcript to show first, as an answer or his order. A question is its chat: it stands in the foot.
@@ -22,7 +23,8 @@ export type Thing =
   | { kind: 'heard'; of: HeardOf } // who heard words of that line: HeardSide.tsx, and the map
   | { kind: 'you' } // what he asked for, the newest first
   | { kind: 'silent' | 'failed'; chatId?: Id } // agents of one chat, or of the project that shows
-  | { kind: 'older'; chatIds: readonly Id[] }; // chats at rest, by name
+  | { kind: 'older'; chatIds: readonly Id[] } // chats at rest, by name
+  | { kind: 'sort'; projectId: Id }; // which tasks the chats in none could go into: SortSide.tsx
 
 // The same one, wherever it was pressed: what stays lit there, and under which its place is remembered.
 export function keyOf(t: Thing): string {
@@ -44,6 +46,8 @@ export function keyOf(t: Thing): string {
       return `heard ${t.of.chatId} ${t.of.seq} ${t.of.text}`;
     case 'talk':
       return `talk ${[t.a, t.b].sort().join(' ')}`;
+    case 'sort':
+      return `sort ${t.projectId}`;
     case 'silent':
     case 'failed':
     case 'jobs':
@@ -62,7 +66,7 @@ export function chatsOf(model: Model, t: Thing): Chat[] {
   return ids.flatMap((id) => model.named(id) ?? []);
 }
 // The project whose map shows it. A task has one also without a chat.
-export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' || t.kind === 'pair' ? model.task(t.id) : t.kind === 'told' ? model.look(t.look) : chatsOf(model, t)[0])?.projectId;
+export const projectOf = (model: Model, t: Thing): Id | undefined => t.kind === 'sort' ? t.projectId : (t.kind === 'task' || t.kind === 'pair' ? model.task(t.id) : t.kind === 'told' ? model.look(t.look) : chatsOf(model, t)[0])?.projectId;
 
 // Once one of two tasks was kept, finished, merged or removed, the other one stands in the place of both.
 export function nowOf(model: Pick<Model, 'task'>, t: Thing): Thing {
@@ -82,6 +86,7 @@ export function isThere(model: Pick<Model, 'app' | 'chat' | 'named' | 'task' | '
   if (t.kind === 'chat') return !!model.chat(t.id);
   if (t.kind === 'task') return !!model.task(t.id);
   if (t.kind === 'pair') return !!model.task(t.id) && !!model.task(t.other);
+  if (t.kind === 'sort') return !!sortOf(t.projectId); // of this window: after a restart nobody has asked
   if (t.kind === 'told') return looksIn(t).some((id) => !!model.look(id));
   if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
   return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);

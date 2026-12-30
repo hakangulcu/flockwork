@@ -42,6 +42,7 @@ export interface SideProps {
   onApp(what: 'new' | 'resume', c: Chat): void;
   onOlder(): Promise<void>; // older letters of all chats
   heard: HeardProps;
+  onSort(projectId: Id): void; // makes the tasks of the answer as he has it now (sorting.ts)
   tasks: { starting: ReadonlySet<Id>; onStart(taskId: Id): void; onDismiss(taskId: Id): void; onNewChat(taskId: Id): void }; // starting: suggested ones being started
 }
 

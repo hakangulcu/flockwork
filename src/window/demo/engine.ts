@@ -19,6 +19,7 @@ import { makeDemo, type DemoData } from './data';
 import { withMapDay } from './map-day';
 import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
+import { demoSorts } from './sorts';
 import { demoGoesBoth } from './both-day';
 import { demoChanges, demoDiff } from './merge';
 import { demoMix, demoMixSteps, demoOutput } from './mix';
@@ -697,6 +698,13 @@ export class DemoEngine implements Connection {
       case 'tidy_map':
         this.arrange(body.projectId, (p) => tidy(p, body.free));
         return null;
+      case 'can_sort':
+        return demoSorts(this.app, body.projectId).sorting;
+      case 'sort_chats': {
+        const { sorting, propose } = demoSorts(this.app, body.projectId);
+        if (!sorting.can) throw new Error(sorting.says);
+        return new Promise((done) => setTimeout(done, this.stepMs / 2)).then(propose);
+      }
       case 'answer_question': {
         this.addTranscript(body.chatId, { type: 'question_answered', requestId: body.requestId, text: body.answers ? Object.values(body.answers).join('; ') : 'Skipped.' });
         this.addTranscript(body.chatId, { type: 'assistant_text', text: body.answers ? 'Thanks, going on with that.' : 'Going on without it.' });

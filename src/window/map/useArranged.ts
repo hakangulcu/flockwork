@@ -27,7 +27,7 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
     busy: desk.busy, // what the user did here is on its way to the engine
     arranged: useMemo(() => (now ? arrangedOf(now.project, now.tasks) : NONE), [key]), // eslint-disable-line react-hooks/exhaustive-deps
     // Resolves to what can be taken back; null: it was refused, or for Tidy up there was nothing to do.
-    put(act: Arrange, kept: Kept, said?: string, made?: Id): Promise<Act | null> {
+    put(act: Arrange, kept: Kept, said?: string, made?: readonly Id[]): Promise<Act | null> {
       const on = map();
       const done = desk.put(on, act, kept, said, made);
       const it = desk.last(on.project.id)!;

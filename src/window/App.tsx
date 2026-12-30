@@ -1501,6 +1501,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               // It can come up where a button of a card is, and go from there: a press meant for that one does nothing here, nor the other way round.
               <RequestButton small requestKey={`undo:${t.id}`} onPress={t.undo!}>
                 Undo
+                {t === undos[0] && <kbd>⌘Z</kbd>}
               </RequestButton>
             ) : (
               <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
@@ -2092,6 +2093,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               onRemove={remove}
               onApp={onApp}
               onOlder={older}
+              onSort={() => {
+                side.onShut();
+                nextMap.current?.sort();
+              }}
             />
           )}
           {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={() => openHistory()} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the task')} />}

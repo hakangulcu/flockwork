@@ -17,7 +17,7 @@ export interface Before {
 }
 export interface Act extends Before, Change {
   nr: number;
-  made?: Id; // the group that was made with it
+  made?: readonly Id[]; // the groups that were made with it
 }
 export interface Shown {
   project: Project;
@@ -47,7 +47,7 @@ export class Desk {
   }
 
   // Each of these resolves to true once the engine has kept it.
-  put(on: Shown, act: Arrange, kept: Kept, said?: string, made?: Id): Promise<boolean> {
+  put(on: Shown, act: Arrange, kept: Kept, said?: string, made?: readonly Id[]): Promise<boolean> {
     const what = stillThere(on.project, on.tasks, act); // what left while the user held something
     return this.do(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { kept, ...(made ? { made } : {}) }, said);
   }
@@ -70,7 +70,7 @@ export class Desk {
   // The engine has made a new group: it can be taken back as any other act.
   made(on: Shown, groupId: Id, kept: Kept): void {
     const was = standOf(on.project, on.tasks);
-    this.acts = [...this.acts, { projectId: on.project.id, kept, was, is: was, nr: ++this.nr, made: groupId }].slice(-MOST);
+    this.acts = [...this.acts, { projectId: on.project.id, kept, was, is: was, nr: ++this.nr, made: [groupId] }].slice(-MOST);
   }
 
   last(projectId: Id): Act | undefined {
@@ -91,21 +91,20 @@ export class Desk {
       const act = takeBack(all, on.project, on.tasks);
       const again = () => (this.acts = [...this.acts, ...all].sort((a, b) => a.nr - b.nr));
       const before = { projectId: id, kept: now.kept, ...(first.view ? { view: now.view } : {}) };
-      // A group goes again, unless somebody put something into it since.
-      const made = which ? undefined : first.made;
-      const empty = ({ project: p, tasks }: Shown) => !!p.groups?.some((g) => g.id === made) && !tasks.some((t) => t.groupId === made) && !Object.values(p.inGroup ?? {}).includes(made!);
-      const remove = (from: Shown, undone: () => void) => this.send(from, { type: 'remove_group', projectId: id, groupId: made! }, (p, t) => removeGroup(p, t, made!), before, undone);
-      if (act) {
-        const done = this.send(on, { type: 'arrange_map', projectId: id, ...act }, (p, t) => arrange(p, t, act), before, again);
-        const rest = made && empty(this.ahead!) ? remove(this.ahead!, () => {}) : true;
-        return { to: first, done: Promise.all([done, rest]).then((all) => all.every(Boolean)) };
-      }
-      if (made && empty(on)) return { to: first, done: remove(on, again) };
+      // The groups made with it go again, but for one into which somebody put something since.
+      const made = all.flatMap((a) => a.made ?? []);
+      const remove = (from: Shown, undone: () => void): Promise<boolean>[] =>
+        made
+          .filter((g) => from.project.groups?.some((x) => x.id === g) && !from.tasks.some((t) => t.groupId === g) && !Object.values(from.project.inGroup ?? {}).includes(g))
+          .map((g, i) => this.send(i ? this.ahead! : from, { type: 'remove_group', projectId: id, groupId: g }, (p, t) => removeGroup(p, t, g), before, i ? () => {} : undone));
+      const back = act && this.send(on, { type: 'arrange_map', projectId: id, ...act }, (p, t) => arrange(p, t, act), before, again);
+      const done = back ? [back, ...remove(this.ahead!, () => {})] : remove(on, again);
+      if (done.length) return { to: first, done: Promise.all(done).then((all) => all.every(Boolean)) };
       if (which) return null; // others changed all of it since
     }
   }
 
-  private do(on: Shown, body: WindowCommandBody, change: (p: Project, t: Task[]) => unknown, before: Omit<Before, 'projectId'> & { made?: Id }, said?: string): Promise<boolean> {
+  private do(on: Shown, body: WindowCommandBody, change: (p: Project, t: Task[]) => unknown, before: Omit<Before, 'projectId'> & Pick<Act, 'made'>, said?: string): Promise<boolean> {
     const was = standOf(on.project, on.tasks);
     const to = { ...before, projectId: on.project.id };
     const act: Act = { ...to, was, is: was, nr: ++this.nr };

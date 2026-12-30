@@ -15,18 +15,21 @@ import { arrangedOf, freeToKeep, toKeep } from './arranged';
 import type { MenuOf } from './menu';
 import { BUNCH, dropped, isPair, newGroup } from './places';
 import { droppedFree, intoTask, newTask, wordsForTask } from './tasks';
+import { intoTasks, looseIn } from './inNone';
+import { setSort, sortOf } from '../../../side/sorting';
 
 const KEPT = {} as Kept; // the painted map keeps nothing of its own: it is laid out from what the project keeps
 const VIEW = { scale: 1, tx: 0, ty: 0 }; // and who takes something back goes on looking where he looks
 
 export interface Hands {
-  props: Pick<WingsProps, 'arranged' | 'onDrop' | 'onPlaced' | 'tools' | 'children'>;
+  props: Pick<WingsProps, 'arranged' | 'onDrop' | 'onPlaced' | 'sorts' | 'tools' | 'children'>;
+  sort(): void; // makes the tasks of the answer that stands at the side
   undo(): void;
   moves(chat: Id, more: (m: MenuOf) => void): MenuItem[];
   ofGroup(id: Id): MenuOf | null;
 }
 
-export function useHands(model: Model, projectId: Id, run: Run, map: { current: WingsHandle | null }, onUndoable: (text: string, undo: () => Promise<boolean>) => () => void): Hands {
+export function useHands(model: Model, projectId: Id, run: Run, map: { current: WingsHandle | null }, onUndoable: (text: string, undo: () => Promise<boolean>) => () => void, ask: (loose: readonly Id[]) => void): Hands {
   const project = model.project(projectId);
   const mine = useArranged(model, project, run, () => {});
   const key = JSON.stringify(mine.now && [mine.now.project.places, mine.now.project.groups, mine.now.project.inGroup, mine.now.project.free, mine.now.tasks.map((t) => [t.id, t.groupId])]);
@@ -96,9 +99,38 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     const act = m.isles ? newTask(m, ids, id, next('New task'), turn()) : newGroup(m, ids, id, next('Group'));
     m.picked = new Set();
     if (!act) return;
-    void mine.put(toKeep(model, act), KEPT, undefined, id);
+    void mine.put(toKeep(model, act), KEPT, undefined, [id]);
     setNaming(id);
   };
+
+  // Without a task all stand elsewhere again: he sees all of it, and not the place where one of them stood.
+  const isFree = !!arranged?.free;
+  const wasFree = useRef(isFree);
+  useEffect(() => {
+    if (wasFree.current && !isFree && arranged) map.current?.fit('all');
+    wasFree.current = isFree;
+  }, [isFree]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Which tasks the chats in none could go into: the press asks, and the side shows it. What he takes of it is one act.
+  const loose = useMemo(() => (mine.now ? looseIn(model, mine.now.project, mine.now.tasks) : []), [key, model.chats, model.tasks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sort = () => {
+    const asked = sortOf(projectId);
+    if (asked?.is !== 'answer' || !mine.now || model.offline) return;
+    const made = intoTasks(model, asked.answer, loose, groups);
+    if (!made) return;
+    setSort(projectId, null);
+    void mine.put(toKeep(model, made.act), KEPT, undefined, made.ids).then((done) => {
+      if (done && mine.has(done)) {
+        onUndoable(made.text, () => again.current(done));
+        map.current?.fit('all');
+      } else if (!done && !sortOf(projectId)) setSort(projectId, asked); // refused: his changes are not lost
+    });
+  };
+  const sorts = loose.length > 1 && !model.offline && (
+    <button className="hands-sort" onClick={() => ask(loose.map((c) => c.id))}>
+      Sort into tasks…
+    </button>
+  );
 
   // On the free map only who hangs on a name goes to another one: whom another chat leads goes with that one.
   const ofTasks = (m: Painted, id: Id, more: (m: MenuOf) => void): MenuItem[] => {
@@ -155,7 +187,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
       }}
     />
   );
-  return { props: { arranged, onDrop: model.offline ? undefined : onDrop, onPlaced: model.offline ? undefined : onPlaced, tools, children }, undo: () => void undo(), moves, ofGroup };
+  return { props: { arranged, onDrop: model.offline ? undefined : onDrop, onPlaced: model.offline ? undefined : onPlaced, sorts, tools, children }, sort, undo: () => void undo(), moves, ofGroup };
 }
 
 // free: he did not go on to something else, so the keyboard goes to the name on the map.
