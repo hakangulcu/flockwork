@@ -23,7 +23,7 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, toTask, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, toNew, toTask, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, isUnderHand, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { TaskTabs } from './TaskTabs';
@@ -84,6 +84,7 @@ export interface WingsHandle {
   fit(way?: Fits): void; // without: all of it, and pressed again back to what he saw
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
+  toNew(task: Id): void; // a new task without a chat comes whole into sight
   stay(): void; // he goes on looking where he looks, while the chats go elsewhere
   focus(what: string | Thing): void; // the keyboard goes on from there, as soon as it is on the map
   point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
@@ -813,6 +814,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         act((m) => moreNames(m, m.VW - covered.current));
         drawAgain();
       },
+      toNew: (id: Id) => act((m) => {
+        const t = isleBy(m, BUNCH + id);
+        if (t) toNew(m, t);
+      }),
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id) ?? trackAt(m, id);
         if (o) (bring(m, id), show(m, id, covered.current));

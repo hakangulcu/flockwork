@@ -12,13 +12,13 @@ import { added } from '../hands/inNone';
 import { BUNCH, carry } from '../hands/places';
 import { droppedFree, intoTask, newTask } from '../hands/tasks';
 import { grab, release } from '../hands/view';
-import { bring, byHand, fit, fromTask, look, resized, settle, slideTo, tick, toTask } from './camera';
+import { bring, byHand, fit, fromTask, look, resized, sees, settle, slideTo, tick, toNew, toTask } from './camera';
 import { canAnswer, outside } from './edge';
-import { isOn, isThereToPress, tabsOf } from './focus';
-import { countOf, groundsOf, isleOf, remembered, seatOf, toTell, type Isle } from './free';
+import { isOn, isThereToPress, smallHigh, tabsOf } from './focus';
+import { countOf, emptyBox, groundsOf, isleOf, remembered, seatOf, toTell, type Isle } from './free';
 import { layout, sized } from './layout';
 import { paint, type Palette } from './paint';
-import { half } from './paths';
+import { at as along, half, smallWay } from './paths';
 import { inRow } from './TaskTabs';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { opens, sync } from './world';
@@ -239,6 +239,33 @@ it('a new task without a chat moves nobody, also while he writes its name; chats
   expect(text).toBe('3 chats are now in Texts');
   expect(['Product texts', 'Checker', 'Sizes and colours'].map((n) => isleOf(m, chat(m, n))!.id)).toEqual(['n1', 'n1', 'n1']);
   expect(lies(m)).toEqual([]);
+});
+it('a new task without a chat comes to stand whole in sight, with its words; where there is no such place the map goes to it', () => {
+  const words = (m: Model) => emptyBox(m, seatOf(isle(m, 'n1')), m.k);
+  const add = (s: ReturnType<typeof shop>, m: Model, near: { x: number; y: number }) => {
+    const act = newTask(m, [], 'n1', 'New task', nextTurn(s.project), near);
+    m.naming = { id: 'n1', el: {} as HTMLElement };
+    s.act(m, act);
+  };
+  for (const [w, h] of [[1392, 816], [2054, 969]] as const) {
+    const s = shop();
+    const m = s.open(w, h);
+    const was = lookOf(m);
+    add(s, m, { x: (w * 0.93 - m.tx) / m.k, y: (h / 2 - m.ty) / m.k }); // he pressed near the right edge
+    expect([sees(m, words(m)), lookOf(m)]).toEqual([true, was]);
+  }
+  // He looks at one card from near: no place is free there.
+  const s = shop();
+  const m = s.open(1392, 816);
+  const c = chat(m, 'Compare two models');
+  byHand(m);
+  [m.k, m.tx, m.ty] = [2, 696 - 2 * c.x, 408 - 2 * c.y];
+  frames(m);
+  add(s, m, { x: c.x, y: c.y });
+  expect(sees(m, words(m))).toBe(false);
+  toNew(m, isle(m, 'n1'));
+  frames(m);
+  expect([sees(m, words(m)), m.k]).toEqual([true, 2]);
 });
 it('without its group a chat is in "Other chats", and stays in none when he put it there', () => {
   const s = shop();
@@ -507,6 +534,27 @@ it('who talked with the task stands there with it: at his own place where both f
   expect([m.on!.id, lookOf(m)]).toEqual(['t1', at]);
   bring(m, chat(m, 'Servers at night').id);
   expect(m.on!.id).toBe('t0');
+});
+it('a chat that comes into the task while it stands there alone has no line of a small card over it', () => {
+  for (const [w, h] of [[1392, 816], [2054, 969]] as const) {
+    const s = shop();
+    const m = s.open(w, h);
+    toTask(m, isle(m, 't1'));
+    frames(m);
+    const crossed = () => m.related.filter((g) => !g.own && !g.off).flatMap((g) => {
+      const here = m.byId.get(g.here) as Chat;
+      const dots = smallWay(m, here, g, smallHigh(m)).flatMap((c) => Array.from({ length: 41 }, (_, i) => along(c, i / 40)));
+      return m.chats.filter((c) => isOn(m, c) && dots.some(([x, y]) => Math.abs(x - c.x) < half(m) - 2 && Math.abs(y - c.y) < c.h! / 2 - 2)).map((c) => `${g.id} over ${c.name}`);
+    });
+    expect([m.related.filter((g) => !g.own).length, crossed()]).toEqual([2, []]);
+    const like = s.state.chats.find((c) => c.name === 'Bill of November')!;
+    s.state.chats = [...s.state.chats, { ...like, id: 'new-one', name: 'New one', createdAt: new Date(NOW - 60_000).toISOString() }];
+    s.chats = new ChatModel(s.state, s.transcripts, new Set(), NOW);
+    s.project.inGroup = { ...s.project.inGroup, 'chat:new-one': 't1' };
+    s.show(m);
+    frames(m);
+    expect([m.related.filter((g) => !g.own).length, crossed()]).toEqual([2, []]);
+  }
 });
 it('the task moves over for the side as long as it does not get small, and not once he moved the map', () => {
   const m = shop().open();

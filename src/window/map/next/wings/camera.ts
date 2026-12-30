@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { TABS, chatsOf, isOn, isSmall, isThere, meet, onIsle } from './focus';
-import { asIsle, groundsOf, isShown, isleOf, nameGround, seatOf, type Isle } from './free';
+import { asIsle, emptyBox, groundsOf, isShown, isleOf, nameGround, seatOf, type Isle } from './free';
 import { bounds, layout } from './layout';
 import { SIDE, isBare, isCut, isWhole, low, needingAt, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
@@ -813,9 +813,27 @@ export function slideAgain(m: Model, was: Pressed | null, now: Omit<Pressed, 'ed
 /* ---------- one task alone, and back ---------- */
 
 const windowOf = (m: Model): string => `${m.VW} ${m.VH}`;
-const lookNow = (m: Model): Look => (m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]));
+export const lookNow = (m: Model): Look => (m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]));
 const isAt = (a: Look, b: Look): boolean => a.every((v, i) => Math.abs(v - b[i]!) < (i ? 0.5 : 0.0005));
 
+// Whether all of that is in sight once the map stands.
+export function sees(m: Model, b: Box, [k, tx, ty] = lookNow(m)): boolean {
+  return b[0] * k + tx >= EDGE && b[2] * k + tx <= rightOf(m) - EDGE && b[1] * k + ty >= m.top.bottom && b[3] * k + ty <= low(m) - FOOT;
+}
+// A new task without a chat: the map goes only as far as it has to, until all of it is in sight.
+export function toNew(m: Model, t: Isle): void {
+  const look = lookNow(m);
+  let k = look[0];
+  let b = emptyBox(m, seatOf(t), k);
+  while (k > LEAST && (b[2] - b[0]) * k > rightOf(m) - 2 * EDGE) b = emptyBox(m, seatOf(t), (k *= 0.9)); // beside an open side
+  if (sees(m, b)) return;
+  // About the middle of what he sees it gets no other size.
+  const [mx, my] = [rightOf(m) / 2, m.VH / 2];
+  const [tx, ty] = [mx - ((mx - look[1]) / look[0]) * k, my - ((my - look[2]) / look[0]) * k];
+  const into = (was: number, lo: number, hi: number, from: number, to: number) => was + Math.max(0, from - (lo * k + was)) - Math.max(0, hi * k + was - to);
+  forHim(m);
+  [m.aim, m.swift, m.moving] = [[k, into(tx, b[0], b[2], EDGE, rightOf(m) - EDGE), into(ty, b[1], b[3], m.top.bottom + ROOF, low(m) - FOOT)], 0.9, true];
+}
 // The task comes as near as it fits, and all others go. Once more, and it comes near again.
 export function toTask(m: Model, t: Isle): void {
   const fitIt = (b: Box) => fitBox(m, b);
