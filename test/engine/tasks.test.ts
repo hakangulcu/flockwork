@@ -1031,7 +1031,8 @@ describe('a shared master staffs a task', () => {
     expect(open('C', done.id)).toThrow('Task "Done one" is done: open chats in an open task.');
     const banned = await create(projectId, 'Claude only');
     await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'task', taskId: banned.id }), allowedProviders: ['claude'] } });
-    expect(open('D', banned.id, 'Gemini')).toThrow('Refused: the branch rules allow only claude providers, not gemini.');
+    expect(open('D', banned.id, 'Gemini')).toThrow('Refused: the task rules allow only claude providers, not gemini.');
+    await expect(openChat(projectId, banned.id, 'By the user', false, 'Gemini')).rejects.toThrow('Refused: the branch rules allow only claude providers, not gemini.');
     expect(open('D', banned.id, 'Claude Personal')).not.toThrow();
     const { t: slow } = await stubbornSetupFor(projectId, 'Slow finish');
     const finishing = h.cmd({ type: 'finish_task', taskId: slow.id });

@@ -181,7 +181,7 @@ export function Page(props: SwitchesPageProps & { mix: MixState; product: string
     return {
       mix,
       product,
-      name: (id) => literal(model.task(id)?.name ?? gone.get(id) ?? 'a branch that is gone'),
+      name: (id) => literal(model.task(id)?.name ?? gone.get(id) ?? 'a branch that is not in the app any more'),
       asked: (id) => says.get(id)?.asked || model.task(id)?.reason || says.get(id)?.given || '',
       pair: (id) => called(model.task(id)?.pair?.here ?? ''),
       asks: (id) => literal(model.chats.find((c) => c.taskId === id && !c.closedAt && awaitsAnswer(c))?.name ?? ''),

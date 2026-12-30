@@ -173,7 +173,7 @@ export const otherOf = (model: Pick<Model, 'chats'>, t: Task & { pair: TaskPair 
 export function closes({ name, works, chats }: Other): string {
   const its = chats === 1 ? 'its chat stops and ' : chats ? `its ${chats} chats stop and ` : '';
   const what = works ? `${upper(orOther(name))} is still at work: ${chats > 1 ? `its ${chats} chats are` : 'it is'} stopped, and its folder goes.` : `Closes ${orOther(name)}: ${its}its folder goes.`;
-  return `${what} Its branch stays. Nothing is merged.`;
+  return `${what} In git its branch stays. Nothing is merged.`;
 }
 
 export const closing = (other: string): string => `Closing ${orOther(other)}…`;
@@ -203,7 +203,7 @@ export function warned(name: string, findings: readonly (Pick<UnheardFinding, 'b
 }
 export const keptWords = (kept: string, other: string, branch: string | null): string => `Kept ${kept}. ${upper(orOther(other))} is finished${branch ? `, its branch ${inLine(branch)} stays` : ''}.`;
 // One of the two went by another way than Keep.
-export const onlyOne = (other: string, t: Task | undefined): string => `${upper(orOther(other))} ${!t ? 'is gone' : t.merged ? 'was merged' : 'was finished'}, so there is only one now.`;
+export const onlyOne = (other: string, t: Task | undefined): string => `${upper(orOther(other))} ${!t ? 'is not in the app any more' : t.merged ? 'was merged' : 'was finished'}, so there is only one now.`;
 
 // What the folder of the copy lacks: ignored by git, or left out by the app (TaskPair.left does not say which). Of a folder it can be
 // a part. '' when it lacks nothing.

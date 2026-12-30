@@ -305,7 +305,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
 // What the app says of the branch and of its pull request, beside what weighs.
 function Notes({ t, m, pulling: { pull, mine, why } }: { t: Task; m: Merging['m']; pulling: ReturnType<typeof usePull> }) {
   if (m?.step === 'ready' && m.way === 'push')
-    return <p className="t-by">{`${m.commits ? '' : 'Its branch is not on the remote yet. '}Only this branch is pushed, never by force.${pull && !pull.merged ? ` It adds to pull request ${pull.number}.` : ''}`}</p>;
+    return <p className="t-by">{`${m.commits ? '' : 'It is not on the remote yet. '}Only this branch is pushed, never by force.${pull && !pull.merged ? ` It adds to pull request ${pull.number}.` : ''}`}</p>;
   if (m?.step !== 'pushed') return null;
   const sent = mine ? '' : mine === false ? 'The pull request was open already, so yours was not sent. ' : 'The pull request may not have the last title and text that you wrote here. ';
   return (

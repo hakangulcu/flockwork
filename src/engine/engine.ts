@@ -6538,10 +6538,11 @@ export class Engine {
 
   /* ---------- the chats' tools ---------- */
 
+  // For another chat to read.
   private hiddenReason(rules: MergedRules, chat: Chat): string | null {
     const account = this.accounts.get(chat.accountId);
     if (!account) return 'its account is not in accounts.json';
-    const refusal = accountRefusal(rules, account);
+    const refusal = accountRefusal(rules, account, 'task');
     if (refusal) return refusal;
     const r = this.runtimes.get(chat.id);
     if (rules.maxChatAgeMinutes && !(r && this.atWork(r))) {
@@ -6643,7 +6644,7 @@ export class Engine {
     if (hidden) throw new ToolError(`Refused: "${target.name}" is hidden from you because ${hidden}.`);
     // A rule holds for the chat wherever it lives: its own scope may ban its account, whatever the caller's allows.
     if (this.policy.on) await this.policy.askAgain(this.accountOf(target));
-    const own = this.policy.refusal(target) ?? accountRefusal(this.rulesFor(target.projectId, target.taskId), this.accountOf(target));
+    const own = this.policy.refusal(target) ?? accountRefusal(this.rulesFor(target.projectId, target.taskId), this.accountOf(target), 'task');
     if (own) throw new ToolError(`Refused: "${target.name}" may not run under its own rules: ${own}.`);
     if (await this.stillOpenElsewhere(target, false)) {
       throw new ToolError(`Refused: "${target.name}" is open elsewhere (outside the app), so it is read only here until the user closes it there.`);
@@ -7772,7 +7773,7 @@ export class Engine {
       const defaultModel = (rules.defaults.model && account.models.some((m) => m.id === rules.defaults.model) ? rules.defaults.model : account.models[0]?.id) ?? 'default';
       account = this.atLimit.accountToOpen(account, rules, args.model?.trim() || defaultModel, (id) => this.canChatsTalk(caller.accountId, id));
     }
-    const refusal = accountRefusal(rules, account);
+    const refusal = accountRefusal(rules, account, 'task');
     if (refusal) {
       void this.policy.askAgain(account); // for the next try
       throw new ToolError(`Refused: ${refusal}.`);

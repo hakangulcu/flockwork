@@ -76,22 +76,24 @@ export function mergeRules(chain: (RuleSet | undefined)[]): MergedRules {
   return merged;
 }
 
-const LEVEL_NAME: Record<RuleLevel, string> = { app: 'app', project: 'project', task: 'branch' };
+const levelName = (level: RuleLevel, it: 'branch' | 'task'): string => (level === 'task' ? it : level);
 
-// Why a chat on this account and provider may not be used, or null when it may.
+// Why a chat on this account and provider may not be used, or null when it may. it: 'task' where a chat reads this, as chats call a
+// branch so; else the user does.
 export function accountRefusal(
   rules: MergedRules,
   account: Parameters<typeof policyAccount>[1],
+  it: 'branch' | 'task' = 'branch',
 ): string | null {
   const company = policyAccount(rules.policy, account);
   if (company) return company;
   const closed = rules.closed?.[account.provider];
   if (closed) return closed;
   if (rules.allowedProviders && !rules.allowedProviders.value.includes(account.provider)) {
-    return `the ${LEVEL_NAME[rules.allowedProviders.level]} rules allow only ${rules.allowedProviders.value.join(', ') || 'no'} providers, not ${account.provider}`;
+    return `the ${levelName(rules.allowedProviders.level, it)} rules allow only ${rules.allowedProviders.value.join(', ') || 'no'} providers, not ${account.provider}`;
   }
   if (rules.allowedAccounts && !rules.allowedAccounts.value.includes(account.id)) {
-    return `the ${LEVEL_NAME[rules.allowedAccounts.level]} rules do not allow the account "${account.name}"`;
+    return `the ${levelName(rules.allowedAccounts.level, it)} rules do not allow the account "${account.name}"`;
   }
   return null;
 }
