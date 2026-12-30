@@ -1789,6 +1789,20 @@ it('waits with work without a push for its agents and for the turn that can tell
   expect([points.length, looks().length, looks()[0]!.branch, texts(looks()[0]!)]).toEqual([3, 3, 'new-mails', ['the mails of August.']]);
 });
 
+it('looks also at what an agent of a message before reports without a push, when the chat pushed for a later one meanwhile', async () => {
+  await setup();
+  hears = answers({ 1: {} });
+  let slow = '';
+  await turn((ctx) => ((slow = helper(ctx, 'Read the mails', null)), says(ctx, 'One reads.')), 'Read the mails');
+  shift += 10_000;
+  await turn((ctx) => (agent(ctx, 'old-mails', 'Left out: the mails of July.'), says(ctx, 'The branch is there.')), 'Write the script');
+  shift += 11 * 60_000;
+  await looked();
+  await turn((ctx) => (ctx.emit(item({ type: 'subagent', callId: slow, status: 'done', description: 'Helper', text: 'Left out: the mails of June.' })), says(ctx, 'All is read.')), 'And?');
+  await ended();
+  expect([looks()[0]!.order, texts(looks()[0]!)]).toEqual([orderAt('Read the mails'), ['the mails of June.']]);
+});
+
 it('looks at work without a push only for a Claude chat that he leads himself, in a project that he trusts, and not while it may not ask', async () => {
   await setup({ Lead: 'Claude Work', Gem: 'Gemini', Led: 'Claude Work' });
   h.engine['chats'].get(h.chat('Led').id)!.parentId = h.chat('Lead').id; // and he never wrote to it
