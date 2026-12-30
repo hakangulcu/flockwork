@@ -10,7 +10,8 @@
 // 92: which chats belong together (sort_chats).
 // 93: the points of reports (ReportPoints), several findings at once in unheard_known and branch_look_known, and BranchLook.order for work that
 // ended without a push.
-export const PROTOCOL_VERSION = 93;
+// 94: Chat.terminal, and a `screen` event without data that only sets the size also between the parts of a picture.
+export const PROTOCOL_VERSION = 94;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -1262,6 +1263,9 @@ export interface Chat {
   // How its CLI runs: 'screen': on a screen of its own, as in a terminal (open_screen); 'plain': without one. Null or
   // missing: it does not run.
   runs?: 'screen' | 'plain' | null;
+  // It is open outside the app, in a terminal of the user that he lets the app show (Settings): open_screen gives that one, to look at only.
+  // suspended: he pressed Ctrl+Z there. Missing: the app does not see it. Never stored.
+  terminal?: 'live' | 'suspended';
   // What the user has to do on that screen before the CLI starts or a message can go in, e.g. answer whether the folder
   // is trusted. Null or missing: nothing.
   screenWaits?: string | null;

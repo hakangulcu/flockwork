@@ -1,5 +1,7 @@
-// The lines that make a plain `claude` or `agy` open in the app too: two functions between two marker lines in the file
-// the user's shell reads. Written only on the user's click below a preview, and only if the file is still the one shown.
+// The lines of two settings in the file that the user's shell reads, each between two marker lines of its own. 'opens': two functions that make
+// a plain `claude` or `agy` open a chat of the app. 'shows': a folder first on the PATH, whose `claude` and `agy` start the CLI as always and
+// show its terminal in the app (terminal-front.ts). With both, a function comes before the PATH, and what it does not open goes on to the folder.
+// Written only on the user's click below a preview, and only if the file is still the one shown.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, appendFileSync, closeSync, constants, existsSync, fsyncSync, ftruncateSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
@@ -8,10 +10,22 @@ import { signalGroup, watchGroup } from '../engine/adapters/own-group.js';
 import type { ShellLines } from './bridge.js';
 import { quoted } from './orch-command.js';
 
-const START = '# >>> Orchestrator: claude and agy open in the app too >>>';
-const END = /^# <<< Orchestrator ([0-9a-f]{12}) <<<$/; // with a sum of the lines above it, so that an edited block is seen
+// end: with a sum of the lines above it, so that an edited block is seen. trace: what may be left of it.
+const MARKS = {
+  opens: {
+    start: '# >>> Orchestrator: claude and agy open in the app too >>>',
+    end: /^# <<< Orchestrator ([0-9a-f]{12}) <<<$/,
+    name: 'Orchestrator',
+    trace: /# >>> Orchestrator: |# <<< Orchestrator |\b(?:flockwork|orch)_opened\b/, // orch: from when the command was called that
+  },
+  shows: {
+    start: '# >>> Flockwork: the app shows the terminals of claude and agy >>>',
+    end: /^# <<< Flockwork ([0-9a-f]{12}) <<<$/,
+    name: 'Flockwork',
+    trace: /# >>> Flockwork: |# <<< Flockwork |\bflockwork_front\b/,
+  },
+};
 const OPEN_END = /^# The file ended without a line break before these lines \(([0-9a-f]{12})\)\.$/m;
-const TRACE = /# >>> Orchestrator: |# <<< Orchestrator |\b(?:flockwork|orch)_opened\b/; // orch: from when the command was called that
 const NAMES = ['claude', 'agy'];
 const ASK_MS = 5_000;
 
@@ -20,7 +34,9 @@ export interface ShellPlace {
   shell: string; // the login shell
   env: NodeJS.ProcessEnv;
   orch: string; // the installed command
+  front?: string; // the folder of terminal-front.ts: these are the lines of 'shows'
 }
+const kindOfLines = (place: ShellPlace): keyof typeof MARKS => (place.front === undefined ? 'opens' : 'shows');
 
 // Self-contained, one for each name: Claude Code gives its own shell tool the user's functions, but none whose name starts
 // with "_", so a shared helper could be missing there. fd 3 tells that the chat is open: whatever ends flockwork before that,
@@ -37,15 +53,21 @@ const functionFor = (name: string, orch: string): string => `function ${name} {
 const sumOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 12);
 
 // openEnd: the sum of the file's last line, when that has no line break. Remove then knows whose the one after it is.
-export function linesFor(orch: string, openEnd: string | null = null): string {
+export function linesFor(place: Pick<ShellPlace, 'orch' | 'front'>, openEnd: string | null = null): string {
+  const { front } = place;
+  const kind = front === undefined ? 'opens' : 'shows';
   const lines = [
-    START,
-    '# Settings in the app made these lines and takes them out again. Where no chat can open in the app, the CLI itself starts.',
-    '# To get the CLI itself at any time: command claude, command agy',
+    MARKS[kind].start,
+    ...(front === undefined
+      ? [
+          '# Settings in the app made these lines and takes them out again. Where no chat can open in the app, the CLI itself starts.',
+          '# To get the CLI itself at any time: command claude, command agy',
+        ]
+      : ['# Settings in the app made these lines and takes them out again. claude and agy start as always, and the app gets a copy of what they draw.']),
     ...(openEnd ? [`# The file ended without a line break before these lines (${openEnd}).`] : []),
-    ...NAMES.map((name) => functionFor(name, quoted(orch))),
+    ...(front === undefined ? NAMES.map((name) => functionFor(name, quoted(place.orch))) : [`flockwork_front=${quoted(front)}`, 'if [ -d "$flockwork_front" ]; then PATH=$flockwork_front:${PATH//"$flockwork_front:"/}; fi', 'unset flockwork_front']),
   ].join('\n');
-  return `${lines}\n# <<< Orchestrator ${sumOf(lines)} <<<\n`;
+  return `${lines}\n# <<< ${MARKS[kind].name} ${sumOf(lines)} <<<\n`;
 }
 
 // Runs the user's shell away from any terminal. Null: it did not end in time, or not well.
@@ -95,7 +117,8 @@ interface Content {
 // Bytes as text of the same length: what is in the file need not be UTF-8.
 const raw = (bytes: Buffer): string => bytes.toString('latin1');
 
-function read(file: string): Content {
+function read(file: string, kind: keyof typeof MARKS): Content {
+  const { start: START, end: END, trace: TRACE } = MARKS[kind];
   const nothing = { bytes: null, block: null, openEnd: null, broken: false, problem: null };
   let bytes: Buffer;
   try {
@@ -133,6 +156,14 @@ const ASK = `for name in ${NAMES.join(' ')}; do
   else case $(typeset -f "$name" 2>/dev/null) in ''|*flockwork_opened*|*orch_opened*) ;; *) echo "TAKEN function $name" ;; esac; fi
 done; echo ASKED`;
 
+// An alias that names the CLI's file goes past the PATH.
+const PAST = `for name in ${NAMES.join(' ')}; do alias "$name" 2>/dev/null; done; echo ASKED`;
+
+async function past({ shell, env }: ShellPlace): Promise<string[]> {
+  const said = (await ask(shell, ['-l', '-i', '-c', PAST], env)) ?? '';
+  return NAMES.filter((name) => new RegExp(`^(?:alias )?${name}=['"]*(?:\\w+=\\S+ +)*\\S*/${name}(?=['"\\s]|$)`, 'm').test(said));
+}
+
 async function taken({ shell, env }: ShellPlace, bytes: Buffer | null): Promise<string[]> {
   const said = await ask(shell, ['-l', '-i', '-c', ASK], env);
   if (said?.includes('ASKED')) return [...said.matchAll(/^TAKEN (\w+ \w+)$/gm)].map((m) => m[1]!);
@@ -148,18 +179,23 @@ const stampOf = (file: string, bytes: Buffer | null, lines: string): string => c
 // preview: also asks the shell, which runs its files as a new terminal window does.
 export async function lookAtLines(place: ShellPlace, preview = false): Promise<ShellLines> {
   const file = await fileOf(place);
-  const unknown = `Your login shell is ${path.basename(place.shell) || 'not known'}. These lines are for zsh and bash: copy them if you use one of those.`;
-  if (!file) return { file, state: 'none', lines: linesFor(place.orch), after: 0, problem: unknown, stamp: '' };
-  const { bytes, block, openEnd, broken, problem } = read(file);
-  const lines = linesFor(place.orch, openEnd);
+  const kind = kindOfLines(place);
+  const unknown = `Your login shell is ${path.basename(place.shell) || 'not known'}. These lines are for zsh and bash${kind === 'opens' ? ': copy them if you use one of those' : ', so the app adds nothing'}.`;
+  if (!file) return { file, state: 'none', lines: linesFor(place), after: 0, problem: unknown, stamp: '' };
+  const { bytes, block, openEnd, broken, problem } = read(file, kind);
+  const lines = linesFor(place, openEnd);
   const above = bytes && raw(bytes.subarray(0, block?.from)).replace(/\n$/, '');
-  const names = preview && !problem ? await taken(place, bytes) : [];
+  const names = preview && !problem ? await (kind === 'opens' ? taken(place, bytes) : past(place)) : [];
+  const has =
+    kind === 'opens'
+      ? `Your shell has its own ${names.join(' and ')} already, so the app adds nothing. If you want these lines in its place, take yours out and copy them.`
+      : `Your shell has an alias for ${names.join(' and ')} that names the file of the CLI, so these lines would do nothing. Let the alias say only the name, then open Settings again.`;
   return {
     file,
     state: broken ? 'broken' : !block ? 'none' : block.text === lines ? 'added' : 'outdated',
     lines,
     after: above ? above.split('\n').length : 0,
-    problem: problem ?? (names.length ? `Your shell has its own ${names.join(' and ')} already, so the app adds nothing. If you want these lines in its place, take yours out and copy them.` : null),
+    problem: problem ?? (names.length ? has : null),
     stamp: stampOf(file, bytes, lines),
   };
 }
@@ -205,7 +241,7 @@ export async function addLines(place: ShellPlace, stamp: string): Promise<ShellL
   const now = await lookAtLines(place, true);
   if (now.stamp !== stamp) return { ...now, changed: true };
   if (!now.file || now.problem) return now;
-  const { bytes, block, openEnd } = read(now.file);
+  const { bytes, block, openEnd } = read(now.file, kindOfLines(place));
   if (stampOf(now.file, bytes, now.lines) !== stamp) return { ...(await lookAtLines(place, true)), changed: true }; // while the shell was asked
   const lines = Buffer.from(now.lines);
   if (!bytes) appendFileSync(now.file, lines, { mode: 0o644 }); // also where a link points to a file that is not there
@@ -216,7 +252,7 @@ export async function addLines(place: ShellPlace, stamp: string): Promise<ShellL
 
 export async function removeLines(place: ShellPlace): Promise<ShellLines> {
   const file = await fileOf(place);
-  const { bytes, block, openEnd } = file ? read(file) : { bytes: null, block: null, openEnd: null };
+  const { bytes, block, openEnd } = file ? read(file, kindOfLines(place)) : { bytes: null, block: null, openEnd: null };
   if (file && bytes && block) {
     const [above, below] = [bytes.subarray(0, block.from), bytes.subarray(block.to)];
     // The line break in front is the app's only while the line it ended is still the one above and nothing came below.

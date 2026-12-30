@@ -10,6 +10,7 @@ export function OrchLines() {
   const bridge = window.orchestrator;
   const [command, setCommand] = useState<OrchCommand | null>(null);
   const [error, setError] = useState('');
+  const [opens, setOpens] = useState(false);
   const act = (action: OrchAction) =>
     bridge?.orchCommand?.(action).then(
       (c) => {
@@ -70,7 +71,8 @@ export function OrchLines() {
           </Button>
         )}
       </Line>
-      <ShellLine installed={state === 'installed'} />
+      <ShellLine of="opens" installed={state === 'installed'} onOn={setOpens} />
+      <ShellLine of="shows" other={opens} />
     </>
   );
 }

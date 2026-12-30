@@ -49,7 +49,10 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
     const env = { PATH: `${bin}:/usr/bin:/bin`, HOME: home, ZDOTDIR: home, TERM: 'xterm', LANG: 'en_US.UTF-8', BASH_SILENCE_DEPRECATION_WARNING: '1' };
     writeFileSync(path.join(home, shell === 'zsh' ? '.zshrc' : '.bash_profile'), "PS1='$ '\nset -u\n");
     const place = { home, shell: `/bin/${shell}`, env, orch: file! };
-    expect(await addLines(place, (await lookAtLines(place, true)).stamp)).toMatchObject({ state: 'added' });
+    // The second setting beside it: its folder comes first on the PATH.
+    const front = path.join(home, "it's a", 'bin');
+    program(path.join(front, 'claude'), '[ -z "$SAYS" ] || printf "FRONT "; exec ~/.local/bin/claude "$@"');
+    for (const of of [place, { ...place, front }]) expect(await addLines(of, (await lookAtLines(of, true)).stamp)).toMatchObject({ state: 'added' });
     terminal = loadPty().spawn(`/bin/${shell}`, ['-l', '-i'], { cols: 300, rows: 24, cwd: repo, env });
     terminal.onData((d) => (shown += d));
     await until(() => shown.includes('$ '));
@@ -117,6 +120,13 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
     ['an account that agy is told', 'AGY_ACCOUNT=x agy', 'agy'],
     ['flockwork is not there', 'mv ~/.local/bin/flockwork ~/o; claude; (exit $(($? * (1 - $(mv ~/o ~/.local/bin/flockwork; echo $?)))))', 'claude'],
   ])('starts the CLI itself: %s', async (_, line, args) => expect(await type(line)).toEqual(cli(args.endsWith('>') ? args : `${args}(?:<>)?`)));
+
+  it('goes on to the folder of the second setting with what does not open in the app, also after its file was read again and once the folder is gone', async () => {
+    const [rc, front] = [shell === 'zsh' ? '~/.zshrc' : '~/.bash_profile', `~/"it's a"`];
+    expect(await type('SAYS=1 claude --resume')).toMatch(/FRONT CLI claude<--resume>/);
+    expect(await type(`source ${rc}; echo "n$(echo "$PATH" | tr : "\\n" | grep -c "it's a")"`)).toMatch(/^n1$/m);
+    expect(await type(`mv ${front} ~/gone; source ${rc}; hash -r; claude --resume; mv ~/gone ${front}`)).toContain('CLI claude<--resume>');
+  });
 
   it('gives the CLI the same folder and environment, and what was typed meanwhile', async () => {
     expect(await type('(cd ../elsewhere && MINE=yes claude)')).toEqual(cli('claude(?:<>)?', `${home}/elsewhere\\|yes`));

@@ -145,4 +145,14 @@ export function writeFront(place: FrontPlace, from = path.resolve(import.meta.di
   return bin;
 }
 
-export const removeFront = (dataDir: string): void => rmSync(path.join(dataDir, 'terminal'), { recursive: true, force: true });
+// The small files stay and start the CLI alone from now on: a bash that is open still goes to where it found them once.
+export function restFront(dataDir: string): void {
+  const root = path.join(dataDir, 'terminal');
+  if (existsSync(root)) for (const old of readdirSync(root)) if (old.startsWith('companion-')) rmSync(path.join(root, old), { recursive: true, force: true });
+}
+
+// At a start of the app: what it made is of this version, and knows where the app is now.
+export function followFront(place: FrontPlace): void {
+  const root = path.join(place.dataDir, 'terminal');
+  if (existsSync(root) && readdirSync(root).some((f) => f.startsWith('companion-'))) writeFront(place);
+}

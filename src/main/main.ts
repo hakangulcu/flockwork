@@ -20,7 +20,7 @@ import { placeOf } from './product.js';
 import { keepPlaces, type Places } from './places.js';
 import { quitQuestion } from './quit.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
-import { withoutFront } from './terminal-front.js';
+import { followFront, frontDir, restFront, withoutFront, writeFront } from './terminal-front.js';
 import { timesOf } from './times.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
@@ -320,6 +320,14 @@ function main() {
     else await shell.openExternal(place);
   });
   const orchPlace = () => ({ home: app.getPath('home'), pathEnv: withoutFront(process.env.PATH ?? ''), binary: process.execPath, folder, dataDir: app.getPath('userData') });
+  const frontPlace = () => ({ binary: process.execPath, dataDir: app.getPath('userData') });
+  if (!forceDemo) {
+    try {
+      followFront(frontPlace());
+    } catch (e) {
+      log(`the terminals that you start show as the version before showed them: ${appError(e)}`);
+    }
+  }
   // The app under its earlier name goes once nothing needs it: no command of ours starts it, and nothing runs from it.
   function leaveOldApp() {
     if (ownApp !== 'new' || forceDemo || devUrl || !existsSync(oldApp(folder))) return;
@@ -342,14 +350,17 @@ function main() {
     if (action !== 'look') leaveOldApp(); // one that was not as this app writes it may have been what kept that
     return command;
   });
-  ipcMain.handle(CHANNELS.shellLines, (e, action: unknown, stamp: unknown) => {
+  ipcMain.handle(CHANNELS.shellLines, async (e, action: unknown, stamp: unknown, of: unknown) => {
     if (!fromWindow(e)) throw new Error('Unknown sender');
     onlyLooks(action);
     const home = app.getPath('home');
     const orch = lookAtOrch(orchPlace()).file ?? path.join(home, '.local', 'bin', 'flockwork');
-    const place = { home, shell: os.userInfo().shell || process.env.SHELL || '', env: process.env, orch };
-    if (action === 'add') return addLines(place, String(stamp));
-    return action === 'remove' ? removeLines(place) : lookAtLines(place, action === 'preview');
+    const place = { home, shell: os.userInfo().shell || process.env.SHELL || '', env: process.env, orch, ...(of === 'shows' ? { front: frontDir(frontPlace().dataDir) } : {}) };
+    if (action !== 'add' && action !== 'remove') return lookAtLines(place, action === 'preview');
+    if (action === 'add' && of === 'shows') writeFront(frontPlace()); // first: the lines lead there
+    const after = action === 'add' ? await addLines(place, String(stamp)) : await removeLines(place);
+    if (of === 'shows' && after.state === 'none') restFront(frontPlace().dataDir);
+    return after;
   });
   ipcMain.handle(CHANNELS.newBuild, (e) => (fromWindow(e) ? told(false) : null));
   ipcMain.on(CHANNELS.restart, (e) => {

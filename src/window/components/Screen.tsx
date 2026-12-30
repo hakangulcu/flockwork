@@ -6,7 +6,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { BEHIND } from '../../shared/says';
-import { hasOwnScreen, startsOnScreen } from '../../shared/screen';
+import { hasOwnScreen, hisTerminal, startsOnScreen } from '../../shared/screen';
 import { setWidths } from '../../shared/widths';
 import { asksOnScreen } from '../counts';
 import { forReader, keysInto, screenKeys } from '../focus';
@@ -96,7 +96,7 @@ function sizeKey(e: KeyboardEvent): number | null {
 const typedPath = (path: string): string => path.replace(/[^\p{L}\p{N}\p{M}_@%+=:,./~-]/gu, '\\$&');
 
 const BUSY = ['stopped', 'crashed', 'account_limit']; // the user, or a limit, ended it: it starts again only with a click or a message
-export const isEnded = (c: Chat): boolean => !c.runs && BUSY.includes(c.state); // there is no terminal to look at before that
+export const isEnded = (c: Chat): boolean => !c.runs && !hisTerminal(c) && BUSY.includes(c.state); // there is no terminal to look at before that
 
 // children: how the chat shows while its CLI does not run.
 export function Screen(props: {
@@ -113,7 +113,8 @@ export function Screen(props: {
   const { model, c, run } = props;
   const [failed, setFailed] = useState(false);
   const [, look] = useState(0);
-  const could = !props.rests && !c.runs && c.state !== 'starting' && !BUSY.includes(c.state) && !failed && !model.offline;
+  const his = hisTerminal(c); // nothing of the app's starts there, asks there or goes in
+  const could = !his && !props.rests && !c.runs && c.state !== 'starting' && !BUSY.includes(c.state) && !failed && !model.offline;
   const starts = could && isOpened(c.id);
   const wake = () => {
     openedByHim(c.id);
@@ -135,6 +136,7 @@ export function Screen(props: {
   const may = useRef(props.mayTakeKeys);
   may.current = props.mayTakeKeys;
   const takesKeys = useCallback(() => may.current() && (opens.current || mayTakeKeys(document.activeElement, from.current)), []);
+  if (his) return <Live key="his" c={c} run={run} his={his} asks={false} takesKeys={never} draft="" onDrafted={props.onDrafted} />;
   return (
     <>
       <AsksTrust model={model} c={c} run={run} beside={c.runs === 'screen'} />
@@ -187,7 +189,38 @@ export function Screen(props: {
   );
 }
 
-function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run; asks: boolean; takesKeys(): boolean; draft: string; onDrafted(): void }) {
+const never = () => false;
+
+// What a CLI switches so that its terminal tells it of the mouse. In a picture to look at only, the mouse marks text and scrolls.
+const MOUSE = new Set([9, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 1016]);
+function onlyToLookAt(term: Xterm, el: HTMLElement): () => void {
+  term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (names) => names.every((n) => MOUSE.has(Number(n))));
+  // Its field never has the keys, so no cursor waits for them. What is marked can be copied, and the size of the signs changed.
+  const copies = (e: ClipboardEvent) => {
+    if (!term.hasSelection()) return;
+    e.clipboardData?.setData('text/plain', term.getSelection());
+    e.preventDefault();
+  };
+  const sizes = (e: KeyboardEvent) => {
+    const size = sizeKey(e);
+    if (size === null) return;
+    e.preventDefault();
+    setLook({ size });
+  };
+  el.tabIndex = -1;
+  term.textarea!.tabIndex = -1;
+  term.textarea!.focus = () => el.focus({ preventScroll: true });
+  el.addEventListener('copy', copies);
+  el.addEventListener('keydown', sizes);
+  return () => {
+    el.removeEventListener('copy', copies);
+    el.removeEventListener('keydown', sizes);
+  };
+}
+
+// his: it is the user's own terminal, which leads: its size, its keys, its answers. Here it is only looked at.
+function Live({ c, run, his, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run; his?: 'live' | 'suspended'; asks: boolean; takesKeys(): boolean; draft: string; onDrafted(): void }) {
+  const looks = !!his;
   const box = useRef<HTMLDivElement>(null);
   const type = useRef((_data: string) => {});
   useKeysOut(box, asks);
@@ -215,6 +248,7 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
       allowProposedApi: true, // for the widths
       macOptionClickForcesSelection: true, // Option and drag marks text while the CLI has the mouse
       linkHandler: { activate: () => {} }, // nothing on the screen opens anything
+      ...(looks ? { disableStdin: true, cursorInactiveStyle: 'none' as const } : {}),
     });
     setWidths(term);
     const send = (body: Parameters<Run>[0]) => void run(body, false).catch(() => {});
@@ -232,7 +266,7 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
       const [width, height] = [el.clientWidth - 24, el.clientHeight - 24];
       const cols = Math.max(20, Math.floor(width / cell.width));
       const rows = Math.max(5, Math.floor(height / cell.height));
-      if (focus || cols !== wish.cols || rows !== wish.rows) {
+      if (!looks && (focus || cols !== wish.cols || rows !== wish.rows)) {
         wish = { cols, rows };
         send({ type: 'resize_screen', chatId: c.id, cols, rows, ...(focus ? { focus } : {}) });
       }
@@ -241,9 +275,9 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
       const font = Math.max(4, Math.floor(look.size * scale * 2) / 2);
       if (font !== term.options.fontSize) term.options.fontSize = font;
       clearTimeout(hint);
-      hint = setTimeout(() => setOther(term.cols !== cols || term.rows !== rows), HINT_MS); // the answer to the own size is on its way
+      if (!looks) hint = setTimeout(() => setOther(term.cols !== cols || term.rows !== rows), HINT_MS); // the answer to the own size is on its way
     };
-    type.current = (data) => send({ type: 'type_screen', chatId: c.id, data });
+    type.current = looks ? () => {} : (data) => send({ type: 'type_screen', chatId: c.id, data });
     const offLook = onLook(() => {
       look = lookNow();
       term.options = drawnAs();
@@ -306,7 +340,7 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
       if (keys) type.current(keys);
     });
     term.onBinary((data) => replaying || type.current(data));
-    const offKeys = screenKeys(el);
+    const offKeys = looks ? onlyToLookAt(term, el) : screenKeys(el);
     const offReader = forReader(term);
     const insert = (text: string) => term.paste(text.replaceAll('\x1b', '')); // no text can end its own paste
     // An image has no text to paste: Ctrl+V makes the CLI take it from the clipboard itself.
@@ -318,7 +352,7 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
       if (text) insert(text);
       else type.current('\x16');
     };
-    el.addEventListener('paste', paste, true);
+    if (!looks) el.addEventListener('paste', paste, true);
     // A file that is dropped here: its path, as in a terminal.
     const over = (e: DragEvent) => {
       if (!e.dataTransfer?.types.includes('Files')) return;
@@ -333,12 +367,14 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
       term.focus();
       fit(true);
     };
-    el.addEventListener('dragover', over);
-    el.addEventListener('drop', drop);
+    if (!looks) {
+      el.addEventListener('dragover', over);
+      el.addEventListener('drop', drop);
+    }
     // The user turned to it: a click here, or back to the app while the cursor was here. Not that it opened with the cursor.
     const turned = () => fit(true);
     const back = () => el.contains(document.activeElement) && turned();
-    el.addEventListener('pointerdown', turned);
+    if (!looks) el.addEventListener('pointerdown', turned);
     window.addEventListener('focus', back);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const seen = new ResizeObserver(() => {
@@ -365,7 +401,7 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
       term.dispose();
       send({ type: 'close_screen', chatId: c.id });
     };
-  }, [c.id, run, takesKeys]);
+  }, [c.id, run, takesKeys, looks]);
   // A text the app prepared goes into the CLI's line; the user sends it.
   useEffect(() => {
     if (!draft) return;
@@ -375,6 +411,7 @@ function Live({ c, run, asks, takesKeys, draft, onDrafted }: { c: Chat; run: Run
   return (
     <div className="screen-box" style={{ background: THEMES[theme].background }}>
       <div className="screen" style={{ background: THEMES[theme].background }} ref={box} />
+      {his === 'suspended' && <MessageBar className="screen-hint">Suspended in your terminal</MessageBar>}
       {other && (
         <MessageBar className="screen-hint">Shown at the size of your terminal window. Click the screen to use it at this size.</MessageBar>
       )}

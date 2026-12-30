@@ -179,7 +179,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
           </div>
         )}
         <Know model={model} c={c} run={run} goOn={s.goOn} inTerminal={own} onTerminal={toTerminal} />
-        <AskedThere {...{ s, c }} />
+        {!own && <AskedThere {...{ s, c }} />}
         {!own && !both && c.asksTrust && (
           <div className="s-asks">
             <AsksTrust model={model} c={c} run={run} />

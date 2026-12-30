@@ -170,7 +170,7 @@ function usePasted(id: Id): [Pasted[], (f: (list: Pasted[]) => Pasted[]) => void
 export function OnlyShown({ model, c, children }: { model: Model; c: Chat; children?: React.ReactNode }) {
   const wants = asksFor(c)?.text;
   const there = c.closedAt ? `Continue here to write to it. ${inAuto('It then runs', model.app.policy)}`.trim() : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? (wants ? `Answer it there. ${wants}` : 'It asks you something: answer it there.') : c.found === 'claude_app' ? 'Write to it there and follow it here.' : c.found ? 'Write to it there; this follows it live.' : 'Write to it there, or here once it is closed there.';
-  // Why its terminal does not show here, where it has none. One in his terminal has one, which the app does not show yet.
+  // Why its terminal does not show here, where it has none. One in his terminal has one, which shows above when he lets the app see it (Settings).
   const where = c.closedAt ? model.whereFound(c) : c.found === 'command' ? `${model.whereFound(c)}, as one command without a terminal` : c.found === 'claude_app' ? 'It runs in the Claude app, which has no terminal' : model.whereFound(c);
   return (
     <div className="say only">

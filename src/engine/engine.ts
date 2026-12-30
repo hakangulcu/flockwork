@@ -706,9 +706,16 @@ export class Engine {
         (c) => !!s.sessionId && c.sessionId === s.sessionId && (!s.accountId || c.accountId === s.accountId) && (c.found || c.openElsewhere) && !c.closedAt && !this.runtimes.get(c.id)?.proc,
       ),
     changed: (copy, was, is) => {
-      if (was) this.screens.ended(was, copy);
-      if (is) this.screens.started(is, copy);
+      if (was) {
+        this.screens.ended(was, copy);
+        this.setTerminal(was, undefined);
+      }
+      if (is) {
+        this.screens.started(is, copy);
+        this.setTerminal(is, copy.suspended ? 'suspended' : 'live');
+      }
     },
+    suspended: (copy, id) => this.setTerminal(id, copy.suspended ? 'suspended' : 'live'),
   });
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
@@ -2958,6 +2965,14 @@ export class Engine {
     if (byOther(chat)) chat.startedBy ??= null; // it stays when what says so goes
     this.store.putChat(chat);
     if (this.chats.has(chat.id) || chat.removedAt || chat.leftAt) this.emit({ type: 'chat', chat: { ...chat } }); // not one out with its project
+  }
+
+  private setTerminal(id: Id, is: Chat['terminal']): void {
+    const chat = this.chats.get(id) ?? this.removed.get(id);
+    if (!chat || chat.terminal === is) return;
+    if (is) chat.terminal = is;
+    else delete chat.terminal;
+    if (this.chats.has(id)) this.emit({ type: 'chat', chat: { ...chat } }); // nothing of it is stored
   }
 
   private saveTask(task: Task): void {
