@@ -6,7 +6,7 @@
 // the app threw away of an answer about unheard findings (alreadyTold, unplaced).
 // 89: Task.checks and more of PullNews, and get_day.
 // 90: the jobs of agents (Project.jobs, ChatAgent.worktree and within) and look_at_jobs.
-export const PROTOCOL_VERSION = 91;
+export const PROTOCOL_VERSION = 92;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
