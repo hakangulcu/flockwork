@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import { arrange, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
+import { arrange, makeGroup, nextTurn, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import type { Project, Task, WindowCommandBody } from '../../shared/protocol';
 import { Desk, type Before } from './desk';
 import type { Kept } from './layout';
@@ -23,7 +23,7 @@ const engine = (body: WindowCommandBody) => {
   else if (body.type === 'rename_group') renameGroup(project, body.groupId, body.name);
   else if (body.type === 'remove_group') removeGroup(project, tasks, body.groupId);
   else if (body.type === 'make_group') makeGroup(project, 'new', body.name, body.place);
-  else if (body.type === 'tidy_map') tidy(project);
+  else if (body.type === 'tidy_map') tidy(project, body.free);
 };
 const at = (x: number, y = 0) => ({ x, y });
 const placed = () => shows().project.places;
@@ -133,4 +133,33 @@ it('undo of a new group with chats and tasks gives each its place back and leave
   expect(shows().project).toMatchObject({ places: { b: at(5) }, inGroup: {}, groups: [{ id: 'g', name: 'Paying' }] });
   expect(shows().project.groups).toHaveLength(1);
   expect(shows().tasks.find((t) => t.id === 'b')!.groupId ?? null).toBeNull();
+});
+
+it('each step on the free map is taken back, also when the app placed something since', async () => {
+  const free = () => shows().project.free;
+  project.groups = [{ id: 'g', name: 'Paying', at: null }, { id: 'h', name: 'Search', at: null }];
+  void desk.first(shows(), { names: { g: at(0), h: at(50), other: at(0, 60) }, order: { g: ['a'], other: ['b', 'c'] }, said: true }, kept('0'));
+  await answer();
+  expect(desk.last('p')).toBeUndefined(); // it is no act of his
+  const steps: (() => unknown)[] = [
+    () => desk.put(shows(), { tasks: { a: 'h', b: 'h' }, free: { names: { h: { ...at(52), turn: nextTurn(shows().project) } }, cards: { a: { ...at(9, 3), of: 'h' } }, order: { h: ['b', 'a'] } } }, kept('1')),
+    () => desk.put(shows(), { tasks: { a: null } }, kept('2')),
+    () => desk.remove(shows(), 'g', kept('3'), ''),
+    () => desk.tidy(shows(), kept('4'), view, true),
+  ];
+  const stood: unknown[] = [];
+  const all = () => structuredClone([{ ...free(), gone: undefined, none: free()?.none ?? [] }, shows().project.groups, shows().tasks.map((t) => t.groupId ?? null)]);
+  for (const step of steps) {
+    stood.push(all());
+    void step();
+    await answer();
+  }
+  expect(free()).toEqual({ said: true, none: ['a'], gone: ['g', 'h'] });
+  void desk.first(shows(), { names: { h: at(7), other: at(8) }, order: { h: ['b'] } }, kept('5')); // the app places all anew
+  await answer();
+  for (const was of stood.reverse()) {
+    void desk.undo(shows(), { kept: kept('now') });
+    await answer();
+    expect(all()).toEqual(was);
+  }
 });

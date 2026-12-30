@@ -1,16 +1,21 @@
 // How the user arranged a project's map: where its areas stand, and the groups of its tasks. Pure, for the engine and the
 // demo: each function checks a command as a whole before it changes the project and the tasks it is given.
 // `tasks` are those that the map shows: the open and the suggested ones of the project.
-import type { Id, Place, Project, Task, TaskGroup, WindowCommandBody } from './protocol.js';
+import type { FreeAct, FreeMap, FreeName, Id, Place, Project, Task, TaskGroup, WindowCommandBody } from './protocol.js';
 
 export type Arrange = Omit<Extract<WindowCommandBody, { type: 'arrange_map' }>, 'type' | 'projectId'>;
 
 const FAR = 100_000; // rem, any way: nobody gets there by hand
 const GROUPS = 200; // in a project
+const GONE = 2 * GROUPS; // of which the order is still known
 
 // A chat outside a task has a place and a group of its own, by this and its id.
 export const CHAT = 'chat:';
 export const isChat = (key: string): boolean => key.startsWith(CHAT);
+// On the free map: the chats that are in no group (FreeMap).
+export const OTHER = 'other';
+// For a name that he puts down now (FreeName.turn).
+export const nextTurn = (project: Project): number => 1 + Math.max(0, ...Object.values(project.free?.names ?? {}).map((n) => n.turn ?? 0));
 const only = <T>(all: Readonly<Record<string, T>> | undefined, ok: (key: string, value: T) => boolean): Record<string, T> => Object.fromEntries(Object.entries(all ?? {}).filter(([k, v]) => ok(k, v)));
 
 // Returns the tasks that came into a group or left one. chats: those of the project; one that has left it leaves nothing behind.
@@ -25,11 +30,17 @@ export function arrange(project: Project, tasks: readonly Task[], what: Arrange,
   // Of groups: one that had gone comes back by its name, and any other one gets a new one.
   const all = (project.groups ?? []).map((g) => (g.id in names ? { ...g, name: names[g.id]! } : g));
   for (const [id, name] of Object.entries(names)) if (!all.some((g) => g.id === id)) all.push({ id, name, at: null });
+  const made = project.free?.gone ?? [];
+  const nr = (g: TaskGroup) => (made.includes(g.id) ? made.indexOf(g.id) : made.length);
+  all.sort((a, b) => nr(a) - nr(b));
   roomFor(project, all.length);
   for (const id of [...Object.keys(groups), ...Object.values(into)]) if (id !== null) groupOf({ ...project, groups: all }, id);
   const at = Object.fromEntries(Object.entries(places).map(([id, p]) => [id, placeOf(p)]));
   const frames = Object.fromEntries(Object.entries(groups).map(([id, p]) => [id, placeOf(p)]));
+  const free = freeAfter(project, (key) => (isChat(key) ? there(key) : known.has(key)), all, into, (key) => (key in into ? into[key] : (known.get(key)?.groupId ?? project.inGroup?.[key])) ?? null, what.free);
 
+  if (free) project.free = free;
+  else delete project.free;
   if (Object.keys(names).length) project.groups = all;
   const moved = tasks.filter((t) => t.id in into && (t.groupId ?? null) !== into[t.id]);
   regroup(project, tasks, frames, () => {
@@ -58,24 +69,107 @@ export function removeGroup(project: Project, tasks: readonly Task[], id: Id): T
   groupOf(project, id);
   const own = tasks.filter((t) => t.groupId === id);
   for (const t of own) t.groupId = null;
+  const { free } = project;
+  if (free || project.groups!.length > 1) {
+    const gone = [...new Set([...(free?.gone ?? []), ...project.groups!.map((g) => g.id)])].slice(-GONE);
+    project.free = lean({ ...free, names: only(free?.names, (g) => g !== id), cards: only(free?.cards, (_, c) => c.of !== id), order: only(free?.order, (g) => g !== id), gone });
+  }
   project.groups = project.groups!.filter((g) => g.id !== id);
   if (project.inGroup) project.inGroup = only(project.inGroup, (_, g) => g !== id);
   return own;
 }
 
-export function tidy(project: Project): void {
+export function tidy(project: Project, free = false): void {
+  if (free) {
+    if (project.free) project.free = lean({ ...project.free, names: {}, cards: {}, order: {} });
+    return;
+  }
   project.places = {};
   project.groups = project.groups?.map((g) => ({ ...g, at: null }));
 }
 
 // One that is finished or dismissed, so not among `tasks` any more, leaves nothing behind. False: there was nothing.
 export function leaveMap(project: Project, tasks: readonly Task[], task: Task): boolean {
-  if (!task.groupId && !project.places?.[task.id]) return false;
+  const was = JSON.stringify(project.free);
+  if (project.free) project.free = without(project.free, (key) => key !== task.id);
+  if (!task.groupId && !project.places?.[task.id]) return JSON.stringify(project.free) !== was;
   regroup(project, [...tasks, task], {}, () => {
     task.groupId = null;
     project.places = Object.fromEntries(Object.entries(project.places ?? {}).filter(([id]) => id !== task.id));
   });
   return true;
+}
+
+/* ---------- the free map ---------- */
+
+// has: the chat with this key is on the map. all: the groups after the act. in: the group that a chat is in then.
+function freeAfter(project: Project, has: (key: string) => boolean, all: readonly TaskGroup[], into: Readonly<Record<string, Id | null>>, groupIn: (key: string) => Id | null, act: FreeAct = {}): FreeMap | undefined {
+  const was = project.free;
+  if (!was && !all.length) return undefined;
+  const { first } = act;
+  const chat = (key: string) => {
+    if (!has(key) && !first && !isChat(key)) throw new Error(`Nothing was moved: there is no task ${key} on the map of "${project.name}".`);
+    return has(key);
+  };
+  const group = (id: string) => {
+    const there = id === OTHER || all.some((g) => g.id === id);
+    if (!there && !first) groupOf({ ...project, groups: [...all] }, id);
+    return there;
+  };
+  const left = (key: string, of: string) => key in into && (into[key] ?? OTHER) !== of;
+  const { names, cards, order, none, ...rest } = without(was ?? {}, has, left) as Required<FreeMap>;
+  const free = { names: { ...names }, cards: { ...cards }, order: { ...order }, none: new Set(none) };
+
+  for (const [id, n] of Object.entries(act.names ?? {})) {
+    if (!group(id)) continue;
+    const old = free.names[id];
+    const name = n && nameOf(first ? { ...(old ?? n), mid: old?.mid ?? n.mid } : n);
+    if (name?.mid && (!has(name.mid.chat) || left(name.mid.chat, id))) delete name.mid;
+    if (name) free.names[id] = name;
+    else if (!first) delete free.names[id];
+  }
+  for (const [key, c] of Object.entries(act.cards ?? {})) {
+    if (!chat(key) || (first && free.cards[key]) || (c && !group(c.of))) continue;
+    if (c) free.cards[key] = { ...placeOf(c)!, of: c.of };
+    else delete free.cards[key];
+  }
+  for (const [id, keys] of Object.entries(act.order ?? {})) {
+    if (!group(id)) continue;
+    let list = [...new Set(keys ?? [])].filter(chat);
+    if (first) list = [...(free.order[id] ?? []), ...list.filter((key) => !Object.values(free.order).some((all) => all.includes(key)))];
+    for (const [other, all] of Object.entries(free.order)) free.order[other] = all.filter((key) => !list.includes(key));
+    free.order[id] = list;
+  }
+  for (const [key, to] of Object.entries(into)) if (to !== null) free.none.delete(key);
+    else if (all.length) free.none.add(key);
+  for (const [key, yes] of Object.entries(act.none ?? {})) if (!chat(key) || !yes) free.none.delete(key);
+    else if (groupIn(key) === null) free.none.add(key);
+  // Whose first group stands on the free map at once never had another map of them.
+  const said = rest.said || act.said || (!was && !project.groups?.length && act.names);
+  const next = lean({ ...rest, ...free, none: [...free.none], ...(said ? { said: true } : {}) });
+  return Object.keys(next).length ? next : undefined;
+}
+
+// Without the chats that are not on the map any more, and those that left a group.
+function without(free: FreeMap, has: (key: string) => boolean, left: (key: string, of: string) => boolean = () => false): FreeMap {
+  const stays = (key: string, of: string) => has(key) && !left(key, of);
+  return lean({
+    ...free,
+    names: Object.fromEntries(Object.entries(free.names ?? {}).map(([id, { mid, ...n }]) => [id, mid && stays(mid.chat, id) ? { ...n, mid } : n])),
+    cards: only(free.cards, (key, c) => stays(key, c.of)),
+    order: Object.fromEntries(Object.entries(free.order ?? {}).map(([id, keys]) => [id, keys.filter((key) => stays(key, id))])),
+    none: free.none?.filter(has),
+  });
+}
+// Without what is empty, so that a project keeps only what there is.
+function lean(free: FreeMap): FreeMap {
+  const order = only(free.order, (_, keys) => keys.length > 0);
+  return Object.fromEntries(Object.entries({ ...free, order }).filter(([, v]) => v === true || (v && Object.keys(v).length))) as FreeMap;
+}
+
+function nameOf({ turn, mid, ...at }: FreeName): FreeName {
+  if (turn !== undefined && (!Number.isSafeInteger(turn) || turn < 1)) throw new Error('Nothing was moved: the turn of a name is a whole number from 1.');
+  return { ...placeOf(at)!, ...(turn ? { turn } : {}), ...(mid ? { mid: { chat: String(mid.chat), y: placeOf({ x: 0, y: mid.y })!.y } } : {}) };
 }
 
 // Only an empty group has a place of its own. One whose last task leaves stays where that task was, unless `frames` says

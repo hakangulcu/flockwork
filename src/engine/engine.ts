@@ -10467,7 +10467,7 @@ export class Engine {
       }
       case 'tidy_map': {
         const project = this.project(cmd.projectId);
-        tidy(project);
+        tidy(project, cmd.free === true);
         this.saveMap(project);
         return null;
       }

@@ -1,7 +1,7 @@
 // What the user arranged on the map of a project, and what they do to it (desk.ts).
 import { useMemo, useRef, useState } from 'react';
 import type { Arrange } from '../../shared/arranged';
-import type { Id, Project, TaskGroup } from '../../shared/protocol';
+import type { FreeAct, Id, Project, TaskGroup } from '../../shared/protocol';
 import type { Model } from '../model';
 import { arrangedOf } from './arrange';
 import { Desk, type Act, type Before, type Run, type Shown } from './desk';
@@ -33,13 +33,15 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
       const it = desk.last(on.project.id)!;
       return done.then((ok) => (ok ? it : null));
     },
-    tidy(kept: Kept, view: View): Promise<Act | null> {
+    tidy(kept: Kept, view: View, free = false): Promise<Act | null> {
       const on = map();
-      if (!Object.keys(on.project.places ?? {}).length && !on.project.groups?.some((g) => g.at)) return Promise.resolve(null);
-      const done = desk.tidy(on, kept, view);
+      if (free ? !on.project.free : !Object.keys(on.project.places ?? {}).length && !on.project.groups?.some((g) => g.at)) return Promise.resolve(null);
+      const done = desk.tidy(on, kept, view, free);
       const act = desk.last(on.project.id)!;
       return done.then((ok) => (ok ? act : null));
     },
+    // Where the app itself put something on the free map: nothing to take back.
+    first: (free: FreeAct, kept: Kept) => desk.first(map(), free, kept),
     has: (act: Act) => desk.has(act),
     // The last act on this map, or one on any map with all that came after it there.
     undo(kept: Kept, view: View | undefined, which?: Act) {
