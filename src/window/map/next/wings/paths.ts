@@ -3,6 +3,7 @@ import { WINGS, ahead, calm, clamp, lerp, one, talkOf, wide, type Agent, type Ch
 import { width } from './text';
 import { doing, talkRoom } from './world';
 import { groundOf, type Track } from './tracks';
+import { asIsle, inOneRow, nameGround } from './free';
 
 export type Curve = [number, number, number, number, number, number, number, number]; // of Bézier: from, two hands, to
 export const at = (p: Curve, u: number): [number, number] => {
@@ -262,7 +263,7 @@ function search(m: Model, y0: number, cy: number, c: Chat, from: Chat | null, ru
     const both = dots && ([card[0], Math.min(card[1], dots[1]), dots[2], Math.max(card[3], dots[3])] as const);
     return [...listOf(m, q), ...(both ? [both, card] : [card])];
   };
-  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).flatMap(stands), ...jobsIn(m, c), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * half(m), g.frame.y + m.head - 10])];
+  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).flatMap(stands), ...jobsIn(m, c), ...(m.isles ? nameGround(m) : []), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * half(m), g.frame.y + m.head - 10])];
   const down = from && plumb(m, from, c, others);
   if (down && (!runs || isFree(runs, [down]))) return [[down], 0];
   const its = (q: Chat) => (runs ? eachOf(m, q, -10) : namesOf(m, q));
@@ -350,7 +351,7 @@ const jobsIn = (m: Model, to: { id: string }): Box[] => m.jobs.filter((t) => t.i
 // He put it there, or it came along with one that he put there.
 export const elsewhere = (q: Chat): boolean => q.away || (!!q.parent && elsewhere(q.parent));
 
-const untouched = (m: Model): boolean => !m.places.size && !m.bunches.length;
+const untouched = (m: Model): boolean => !!m.isles || (!m.places.size && !m.bunches.length);
 
 // The way of a lead's line as the app draws it, unless names or a card stand on it. Where he moved something it only gives way to that
 // card, and to any other when it goes to a chat that came along with one that he moved.
@@ -388,9 +389,9 @@ interface Known {
 }
 const known = new WeakMap<Model, Known>();
 export function moved(m: Model): void {
-  const glides = untouched(m) && (m.chats.some((c) => c.open > 0.02 && c.open < 0.98) || [m.him, ...m.chats, ...m.jobs].some((o) => Math.abs(o.X - o.x) + Math.abs(o.Y - o.y) > 1));
+  const glides = untouched(m) && (m.chats.some((c) => c.open > 0.02 && c.open < 0.98) || [m.him, ...(m.isles?.all.map((t) => t.him) ?? []), ...m.chats, ...m.jobs].some((o) => Math.abs(o.X - o.x) + Math.abs(o.Y - o.y) > 1));
   const at = [
-    glides, m.him.x, m.him.y, m.hisY,
+    glides, m.him.x, m.him.y, m.hisY, ...(m.isles?.all.flatMap((t) => [t.him.x, t.him.y, t.roots.length]) ?? []),
     ...m.chats.flatMap((c) => [c.x, c.y, c.shut?.enter, c.opens, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
     ...m.chats.flatMap((c) => (c.open > 0.5 && !calm(m, c) ? c.agents.flatMap((a) => [a.name, !!doing(a), a.rx, a.ry, a.hp, a.app > 0.5, a.w! > 0.5, a.listed]) : [])),
     ...m.chats.flatMap((c) => (c.open > 0.5 && calm(m, c) ? c.parts.flatMap((p) => [p.head, p.len, p.list.some((a) => a.app > 0.5 && !a.listed)]) : [])),
@@ -420,7 +421,7 @@ const owns = new WeakMap<readonly Curve[], number>(); // as long as the way itse
 export function ownFrom(m: Model, c: Chat, way: readonly Curve[]): number {
   let own = m.hisX === null ? owns.get(way) : undefined;
   if (own === undefined) {
-    own = findOwn(m, c, way);
+    own = asIsle(m, c, () => findOwn(m, c, way));
     if (m.hisX === null) owns.set(way, own);
   }
   return own;
@@ -465,7 +466,7 @@ function touches(s: Curve, [x, y]: Pt): boolean {
   return false;
 }
 // While he slides along the left edge his lines change with each move of the map, and nobody keeps them.
-export const leadCurves = (m: Model, c: Chat): Curve[] => (m.hisX !== null && !c.parent ? lead(m, c) : kept(m, c.id, () => lead(m, c)));
+export const leadCurves = (m: Model, c: Chat): Curve[] => (m.hisX !== null && !c.parent ? lead(m, c) : kept(m, c.id, () => asIsle(m, c, () => lead(m, c))));
 function lead(m: Model, c: Chat): Curve[] {
   const x = hisX(m) + m.v['him-r'][0]!;
   const [p, y] = [c.parent, c.parent ? lineY(c.parent) : hisY(m)];
@@ -473,6 +474,24 @@ function lead(m: Model, c: Chat): Curve[] {
   return past(m, p ? fork(m, p.x + half(m), y, c.x, lineY(c), p, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, x, y, c.x, lineY(c), null, true), c, p);
 }
 // The line to a job comes in where its own line begins. It goes around what stands in its way, as that to a card does.
+// To the small card that stands for a chat of another task (focus.ts).
+export function smallWay(m: Model, here: Chat, { id, dx, dy, direct, corner }: { id: string; dx: number; dy: number; direct: boolean; corner: boolean }, high: number): Curve[] {
+  const H = half(m);
+  return kept(m, `small ${id} ${here.id} ${Math.round(dx)} ${Math.round(dy)}`, () => {
+    const [x0, x1, y] = [here.x + H, here.x + dx - H, here.y + dy];
+    if (corner) {
+      const [x, down, r] = [x0 - 20, Math.sign(dy), 14];
+      return [straight(x, here.y + (down * here.h!) / 2, x, y - down * r), [x, y - down * r, x, y - (down * r) / 2, x + r / 2, y, x + r, y], straight(x + r, y, x1, y)];
+    }
+    if (direct && Math.abs(dx) < 1) return [straight(here.x - H + 34, here.y + (Math.sign(dy) * here.h!) / 2, here.x - H + 34, y - (Math.sign(dy) * high) / 2)];
+    if (direct) {
+      const d = (x1 - x0) / 2;
+      return [[x0, lineY(here), x0 + d, lineY(here), x1 - d, y, x1, y]];
+    }
+    const end = { id: `small ${id}`, parent: null, away: true, x: here.x + dx, y, vis: 1, h: high, kept: 0, card: { up: high / 2, dn: high / 2 }, U: high / 2, D: high / 2, ext: { L: H, R: H }, open: 0, foldW: 0, foldH: 0, kids: [], jobs: [], agents: [], shut: null, opens: null, bow: { L: H, R: H } } as unknown as Chat;
+    return talk(m, here, end, none());
+  });
+}
 export const jobCurves = (m: Model, t: Track): Curve[] => kept(m, t.id, () => past(m, fork(m, t.lead.x + half(m), lineY(t.lead), t.x, t.y, t.lead, false), asEnd(m, t), t.lead));
 // So it is an end of a line: as wide as a card, and as high as the line.
 function asEnd(m: Model, { id, lead, x, y, vis }: Track): Chat {
@@ -509,7 +528,7 @@ function talkWays(m: Model): Map<string, Curve[]> {
 // As the app draws it when that way is free.
 function talk(m: Model, a: Chat, b: Chat, runs: Runs): Curve[] {
   const [id, now] = [`${a.id}|${b.id}`, known.get(m)];
-  const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
+  const row = inOneRow(m, a, b);
   const next = Math.abs(row.indexOf(a) - row.indexOf(b)) === 1;
   const own = inLine(m, a, b) || !(a.away || b.away || next) ? OFF.map((off) => direct(m, a, b, off)) : [];
   if (own.length && now?.glides && !now.aside.has(id)) return own[0]!;
@@ -529,7 +548,7 @@ function direct(m: Model, a: Chat, b: Chat, off: readonly [number, number]): Cur
     const x = a.x - half(m) + 34;
     return [b.y > a.y ? straight(x, a.y + a.h! / 2, x, upperOf(b)) : straight(x, upperOf(a), x, b.y + b.h! / 2)];
   }
-  const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
+  const row = inOneRow(m, a, b);
   return betweenTwo(m, a, b, Math.abs(row.indexOf(a) - row.indexOf(b)), off);
 }
 // One stands exactly below the other, nobody between them, and there is room for what they say also where he put one of them.

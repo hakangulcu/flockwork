@@ -41,7 +41,7 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
       return done.then((ok) => (ok ? act : null));
     },
     // Where the app itself put something on the free map: nothing to take back.
-    first: (free: FreeAct, kept: Kept) => desk.first(map(), free, kept),
+    first: (free: FreeAct, kept: Kept, said?: string) => desk.first(map(), free, kept, said),
     has: (act: Act) => desk.has(act),
     // The last act on this map, or one on any map with all that came after it there.
     undo(kept: Kept, view: View | undefined, which?: Act) {
@@ -58,9 +58,9 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
     rename(id: Id, name: string, kept: Kept) {
       if (map().project.groups?.some((g) => g.id === id)) void desk.rename(map(), id, name, kept);
     },
-    remove(id: Id, kept: Kept) {
+    remove(id: Id, kept: Kept, stays = 'its tasks stay') {
       const name = map().project.groups?.find((g) => g.id === id)?.name;
-      if (name !== undefined) void desk.remove(map(), id, kept, `${name} is removed, its tasks stay. ⌘Z brings it back.`);
+      if (name !== undefined) void desk.remove(map(), id, kept, `${name} is removed, ${stays}. ⌘Z brings it back.`);
     },
   };
 }

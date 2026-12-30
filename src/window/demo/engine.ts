@@ -1,7 +1,7 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { Account, AccountSharingState, ApplySharingResult, BranchFinding, BranchList, Chat, EngineEvent, ExistingChat, FinishResult, Id, MergeState, Message, MixState, PairCount, Project, PullState, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, Trail, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
-import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
+import { arrange, comeBack, leaveMap, makeGroup, removeGroup, renameGroup, tidy, type ItsChats } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { wordsKey } from '../../shared/pull-words';
 import { CANCELLED } from '../../shared/mix-words';
@@ -158,8 +158,12 @@ export class DemoEngine implements Connection {
     return { ...out, task: other };
   }
 
+  private itsChats(task: Task): ItsChats {
+    const its = this.app.chats.filter((c) => c.taskId === task.id);
+    return { lead: its.find((c) => !its.some((x) => x.id === c.parentId))?.id ?? null, all: its.map((c) => c.id) };
+  }
   private taskLeft(task: Task): Task {
-    this.arrange(task.projectId, (p, tasks) => leaveMap(p, tasks.filter((t) => t.id !== task.id), task));
+    this.arrange(task.projectId, (p, tasks) => leaveMap(p, tasks.filter((t) => t.id !== task.id), task, this.itsChats(task)));
     this.emit({ type: 'task', task });
     return task;
   }
@@ -506,6 +510,7 @@ export class DemoEngine implements Connection {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
         if (!t?.worktreePath) throw new Error('No such task, or its worktree is gone.');
         const next: Task = { ...t, status: 'open' };
+        this.arrange(t.projectId, (p, tasks) => comeBack(p, [...tasks, next], next, this.itsChats(t)));
         this.emit({ type: 'task', task: next });
         return next;
       }

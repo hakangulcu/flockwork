@@ -3,6 +3,7 @@
 // answered there. In px of the window, except where it says so.
 import { ENDED } from '../../../counts';
 import { farY } from './beyond';
+import { TABS, isOn, isThere } from './focus';
 import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
@@ -36,13 +37,14 @@ export function toolsAre(m: Model, high: number): boolean {
 export const isCut = (m: Model): boolean => (m.all ? m.all.over : m.cut);
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m) || m.short;
 export const rests = (m: Model): boolean => m.auto || m.chosen;
-export const closes = (m: Model): boolean => rests(m) && (isCut(m) || m.short); // at rest as the app shows it: by hand he sees that it goes on
+export const closes = (m: Model): boolean => !m.isles && rests(m) && (isCut(m) || m.short); // at rest as the app shows it: by hand he sees that it goes on
 export const rightOf = (m: Model): number => m.VW - m.side; // the side counts as outside
 // Whether the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
+const row = (m: Model): number => (m.isles ? TABS : 0); // there the tabs lie over it
 const isUnder = (m: Model, x0: number): boolean => isCut(m) || x0 < m.top.right + 90;
 export const isTopped = (m: Model, c: { x: number }): boolean => isUnder(m, (c.x - half(m)) * m.k + m.tx);
 function isShort(m: Model): boolean {
-  if (!rests(m) || isCut(m) || (m.auto && !m.side)) return false;
+  if (m.isles || !rests(m) || isCut(m) || (m.auto && !m.side)) return false;
   const goesOut = (c: { x: number }, y0: number, y1: number, [begins, ends]: readonly [number, number] = [OPENS, SHUT]) => {
     const [x, H, top, end] = [c.x * m.k + m.tx, half(m) * m.k, y0 * m.k + m.ty, y1 * m.k + m.ty];
     if (x - H < -0.5 || x + H > rightOf(m) + 0.5) return true;
@@ -71,7 +73,7 @@ function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number, pa
   const [mid, X, H] = [y * m.k + m.ty, x * m.k + m.tx, half(m) * m.k];
   const top = mid - (h / 2) * m.k;
   if (mid > low(m) - MIDDLE || (closed && top + last * m.k > low(m) - stands[1])) return 'below';
-  const head = (closes(m) ? isUnder(m, X - H) : isCut(m) || X - H < m.top.right + 16) ? m.top.bottom : -HIGHEST;
+  const head = (closes(m) ? isUnder(m, X - H) : isCut(m) || X - H < m.top.right + 16) ? m.top.bottom : row(m) - HIGHEST;
   if (mid < head + HIGHEST || (closed && top + first * m.k < head + stands[0])) return 'above';
   const over = closed ? (pad - 4) * m.k - H : 0;
   return X + over < 0 ? 'left' : X - over > rightOf(m) ? 'right' : null;
@@ -164,7 +166,7 @@ export const isWhole = (m: Model, c: Chat): boolean => {
 // Those beyond that edge who need him, only of the most urgent kind: who asks, in the order of askers, else who failed, the last one first,
 // else who ended with a question. While the map shows who heard a sentence nobody is counted, and not connected nobody knows.
 export function needingAt(m: Model, edge: Edge): { is: 'asks' | 'failed' | 'ended'; chats: Chat[] } {
-  const there = (all: Chat[]) => (m.heard || m.offline ? [] : all.filter((c) => c.vis > 0.5 && edgeOf(m, c) === edge));
+  const there = (all: Chat[]) => (m.heard || m.offline ? [] : all.filter((c) => isThere(m, c) && edgeOf(m, c) === edge));
   const asks = there(askers(m));
   if (asks.length) return { is: 'asks', chats: asks };
   const failed = there(brokenOnes(m)).sort((a, b) => b.last - a.last);
@@ -184,12 +186,12 @@ export interface Outside {
 export function outside(m: Model): Outside[] {
   const out = new Map<Edge, number>([['above', 0], ['below', 0], ['left', 0], ['right', 0]]); // always in this order: a word stands where it stood before a press
   // One of another project that talks with two chats here has two cards: it is outside when both are.
-  const far = m.far.filter((f) => !m.heard || m.heard.chats.has(f.id)).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
-  const all = [...m.chats.filter((c) => c.vis > 0.5 && (!m.heard || m.heard.chats.has(c.id))).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
+  const far = m.far.filter((f) => isOn(m, f.here) && (!m.heard || m.heard.chats.has(f.id))).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
+  const all = [...m.chats.filter((c) => isThere(m, c) && (!m.heard || m.heard.chats.has(c.id))).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
   const jobs = new Map<Edge, number>();
   for (const t of m.heard ? [] : m.jobs) {
-    const edge = t.vis > 0.5 ? trackEdge(m, t) : null;
+    const edge = t.vis > 0.5 && isOn(m, t.lead) ? trackEdge(m, t) : null;
     if (edge) jobs.set(edge, (jobs.get(edge) ?? 0) + (t.now ? 1 : t.rest.length));
   }
   return [...out].filter(([edge, n]) => n || jobs.has(edge)).map(([edge, n]) => {
@@ -224,22 +226,22 @@ export function wordsOf(all: readonly Outside[], isHeard: boolean, isNarrow: boo
 }
 // Whether no card at all is in sight when he looks at it so, with everybody at his place.
 export function isBare(m: Model, [k, tx, ty]: Look): boolean {
-  const chats = m.chats.filter((c) => c.vis > 0.5).map((c) => ({ ...c, x: c.X, y: c.Y }));
+  const chats = m.chats.filter((c) => isThere(m, c)).map((c) => ({ ...c, x: c.X, y: c.Y }));
   const then = { ...m, k, tx, ty, chats };
   then.short = isShort(then);
   return chats.length > 0 && chats.every((c) => edgeOf(then, c) !== null);
 }
 // Which chats and jobs these are, as they stand on the map.
 export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [
-  ...m.jobs.filter((t) => !m.heard && trackEdge(m, t) === edge).map((t) => groundOf(m, t)).map(([x0, y0, x1, y1]) => ({ x0, y0, x1, y1 })),
-  ...m.chats.filter((c) => edgeOf(m, c) === edge && (!m.heard || m.heard.chats.has(c.id))).map((c) => ({ x0: c.x - c.ext.L, y0: c.y - c.h! / 2, x1: c.x + c.ext.R, y1: c.y + c.h! / 2 })),
-  ...m.far.filter((f) => farEdge(m, f) === edge && (!m.heard || m.heard.chats.has(f.id))).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
+  ...m.jobs.filter((t) => !m.heard && isOn(m, t.lead) && trackEdge(m, t) === edge).map((t) => groundOf(m, t)).map(([x0, y0, x1, y1]) => ({ x0, y0, x1, y1 })),
+  ...m.chats.filter((c) => isOn(m, c) && edgeOf(m, c) === edge && (!m.heard || m.heard.chats.has(c.id))).map((c) => ({ x0: c.x - c.ext.L, y0: c.y - c.h! / 2, x1: c.x + c.ext.R, y1: c.y + c.h! / 2 })),
+  ...m.far.filter((f) => isOn(m, f.here) && farEdge(m, f) === edge && (!m.heard || m.heard.chats.has(f.id))).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
 ];
 
 // Down to where the band at the top lies over what begins at x0.
-export const roof = (m: Model, x0: number): number => (isLoose(m) && isUnder(m, x0) ? m.top.bottom + BAND : 0);
+export const roof = (m: Model, x0: number): number => (isLoose(m) && isUnder(m, x0) ? m.top.bottom + BAND : row(m));
 // How high something that lies on the map may begin: clear of the sentence.
-export const highest = (m: Model, x0: number): number => (isUnder(m, x0) ? m.top.bottom + OPENS : 8);
+export const highest = (m: Model, x0: number): number => (isUnder(m, x0) ? m.top.bottom + OPENS : row(m) + 8);
 // Whether all of a question stands where he can read and press it: not under a band, not beside the window, not under the open side.
 export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number, covered: number): boolean {
   return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= (isLoose(m) ? low(m) - MIDDLE : m.VH);
@@ -247,8 +249,8 @@ export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number
 // The buttons of a question are there only while all of it is: at the edge its first lines stand on the card alone (shutOf). y0, y1: of
 // the box that has the question and the buttons. While the map slides after a drop they come once the map and the card stand: the
 // time that a button has to stand still before a press counts (allowGuard.ts) begins then, and not in the last px of the way. Nor are they
-// there from so far that he cannot read them.
-export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => m.near >= 0.5 && (c.steps.all?.a ?? 0) >= 0.5 && c.inside >= 0.99 && !c.shut && !m.brings.has(c.id) && isClear(m, x0, y0, x1, y1, covered);
+// there while its card fades, as another task is on, or from so far that he cannot read them.
+export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => m.near >= 0.5 && isOn(m, c) && (!m.isles || c.vis >= 0.99) && (c.steps.all?.a ?? 0) >= 0.5 && c.inside >= 0.99 && !c.shut && !m.brings.has(c.id) && isClear(m, x0, y0, x1, y1, covered);
 
 /* ---------- him ---------- */
 
@@ -266,6 +268,7 @@ export function seat(m: Model): Seat | null {
   m.slid = false;
   m.hisX = m.hisY = null;
   moved(m);
+  if (m.isles) return null;
   const R = Math.max(one(m, 'him-r') * m.k, 17);
   const at = LAST + R;
   const own: Seat = { x: m.him.x, y: m.him.y, on: null };

@@ -1,8 +1,8 @@
 // What he does to the new map by hand: moving, groups, taking it back, and the order of the app again. What is kept and how it is
 // taken back is that of the earlier map (useArranged, desk).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Arrange } from '../../../../shared/arranged';
-import type { Id } from '../../../../shared/protocol';
+import { OTHER, nextTurn, type Arrange } from '../../../../shared/arranged';
+import type { FreeAct, Id } from '../../../../shared/protocol';
 import type { Run } from '../../../components/chat';
 import type { MenuItem } from '../../../components/parts';
 import type { Model } from '../../../model';
@@ -11,15 +11,16 @@ import type { Kept } from '../../layout';
 import { useArranged } from '../../useArranged';
 import type { WingsHandle, WingsProps } from '../wings';
 import type { Model as Painted } from '../wings/model';
-import { arrangedOf, toKeep } from './arranged';
+import { arrangedOf, freeToKeep, toKeep } from './arranged';
 import type { MenuOf } from './menu';
-import { BUNCH, dropped, intoGroup, isPair, newGroup, outOfGroup, wordsFor } from './places';
+import { BUNCH, dropped, isPair, newGroup } from './places';
+import { droppedFree, intoTask, newTask, wordsForTask } from './tasks';
 
 const KEPT = {} as Kept; // the painted map keeps nothing of its own: it is laid out from what the project keeps
 const VIEW = { scale: 1, tx: 0, ty: 0 }; // and who takes something back goes on looking where he looks
 
 export interface Hands {
-  props: Pick<WingsProps, 'arranged' | 'onDrop' | 'tools' | 'children'>;
+  props: Pick<WingsProps, 'arranged' | 'onDrop' | 'onPlaced' | 'tools' | 'children'>;
   undo(): void;
   moves(chat: Id, more: (m: MenuOf) => void): MenuItem[];
   ofGroup(id: Id): MenuOf | null;
@@ -28,7 +29,7 @@ export interface Hands {
 export function useHands(model: Model, projectId: Id, run: Run, map: { current: WingsHandle | null }, onUndoable: (text: string, undo: () => Promise<boolean>) => () => void): Hands {
   const project = model.project(projectId);
   const mine = useArranged(model, project, run, () => {});
-  const key = JSON.stringify(mine.now && [mine.now.project.places, mine.now.project.groups, mine.now.project.inGroup, mine.now.tasks.map((t) => [t.id, t.groupId])]);
+  const key = JSON.stringify(mine.now && [mine.now.project.places, mine.now.project.groups, mine.now.project.inGroup, mine.now.project.free, mine.now.tasks.map((t) => [t.id, t.groupId])]);
   const arranged = useMemo(() => mine.now && arrangedOf(model, mine.now.project, mine.now.tasks), [key, model.chats, model.tasks]); // eslint-disable-line react-hooks/exhaustive-deps
   const [naming, setNaming] = useState<Id | null>(null); // the group whose name he writes
   const groups = mine.now?.project.groups ?? [];
@@ -36,14 +37,14 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
 
   // What came of it, with Undo beside it, for as long as it is true: until he takes it back, or the chat goes elsewhere.
   const said = useRef(new Map<Id, { group: Id | null; undoing: boolean; close(): void }>());
-  const inGroup = (id: Id) => arranged?.groups.find((g) => !isPair(g.id) && g.chats.includes(id))?.id ?? null;
+  const inGroup = (id: Id) => arranged?.free?.of.get(id) ?? null;
   const hush = (still: (id: Id, group: Id | null) => boolean) => {
     for (const [id, s] of said.current) if (!s.undoing && !still(id, s.group)) (s.close(), said.current.delete(id));
   };
   useEffect(() => hush((id, group) => model.chat(id)?.projectId !== projectId || inGroup(id) === group), [arranged]); // eslint-disable-line react-hooks/exhaustive-deps
   const put = (m: Painted, id: string, act: Arrange | null) => {
     if (!act) return;
-    const text = wordsFor(m, id, act, nameOf);
+    const text = m.isles && wordsForTask(m, id, act);
     const group = act.tasks?.[id] ?? null;
     void mine.put(toKeep(model, act), KEPT).then((done) => {
       if (!done || !text || !mine.has(done)) return; // refused, or taken back already
@@ -56,57 +57,78 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
       said.current.set(id, one);
     });
   };
-  const drop = (m: Painted, held: Parameters<typeof dropped>[1]) => put(m, held.id, dropped(m, held));
+  const turn = () => nextTurn(mine.now!.project);
+  const drop = (m: Painted, held: Parameters<typeof dropped>[1]) => put(m, held.id, !m.isles ? dropped(m, held) : m.over ? intoTask(m, held.id, m.over, turn()) : droppedFree(m, held, turn()));
   const latest = useRef(drop);
   latest.current = drop;
   const onDrop = useCallback<NonNullable<WingsProps['onDrop']>>((m, held) => latest.current(m, held), []);
+
+  // The places that the app itself found (Wings.onPlaced). Refused, it does not ask again.
+  const refused = useRef(false);
+  const place = (act: FreeAct) => {
+    if (refused.current || model.offline || !mine.now) return;
+    const old = !mine.now.project.free?.said; // groups of the map before this one
+    void mine.first({ ...freeToKeep(model, act), ...(old ? { said: true as const } : {}) }, KEPT, old ? 'Your groups are tasks now, and the app placed them anew.' : undefined).then((done) => (refused.current = !done));
+  };
+  const placing = useRef(place);
+  placing.current = place;
+  const onPlaced = useCallback((act: FreeAct) => placing.current(act), []);
 
   const undo = (which?: Act): Promise<boolean> => (map.current?.model().held ? Promise.resolve(false) : (mine.undo(KEPT, VIEW, which)?.done ?? Promise.resolve(true)));
   const again = useRef(undo);
   again.current = undo;
   const tidy = () => {
     map.current?.stay();
-    void mine.tidy(KEPT, VIEW).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
+    void mine.tidy(KEPT, VIEW, !!arranged?.free).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
+  };
+  const next = (what: string) => {
+    let n = 1;
+    const called = (k: number) => (what === 'New task' && k === 1 ? what : `${what} ${k}`);
+    while (groups.some((g) => g.name === called(n))) n++;
+    return called(n);
   };
   const make = (ids: readonly Id[]) => {
     const m = map.current!.model();
-    let n = 1;
-    while (groups.some((g) => g.name === `Group ${n}`)) n++;
     const id = crypto.randomUUID();
-    const act = newGroup(m, ids, id, `Group ${n}`);
+    const act = m.isles ? newTask(m, ids, id, next('New task'), turn()) : newGroup(m, ids, id, next('Group'));
     m.picked = new Set();
     if (!act) return;
     void mine.put(toKeep(model, act), KEPT, undefined, id);
     setNaming(id);
   };
 
+  // On the free map only who hangs on a name goes to another one: whom another chat leads goes with that one.
+  const ofTasks = (m: Painted, id: Id, more: (m: MenuOf) => void): MenuItem[] => {
+    const alone = (x: Id) => {
+      const c = m.byId.get(x);
+      return c?.is === 'chat' && !c.parent;
+    };
+    const some = m.picked.has(id) ? [...m.picked].filter(alone) : [];
+    if (some.length > 1) return [{ label: `New task of these ${some.length}`, onPick: () => make(some) }];
+    if (!alone(id)) return [];
+    const own = m.isles!.of.get(id)?.id;
+    const to = [...groups.map((g) => ({ id: g.id, name: g.name })), { id: OTHER, name: 'Other chats' }].filter((t) => t.id !== own);
+    const items = () => [...to.map((t) => ({ label: t.name, onPick: () => put(m, id, intoTask(m, id, t.id, turn())) })), 'line' as const, { label: 'New task', onPick: () => make([id]) }];
+    return [{ label: 'Move to task…', title: 'Or drag it there. ⇧ and a click choose several for a new one', onPick: () => more({ label: `A task for ${model.chat(id)?.name}`, items: items() }) }];
+  };
   const moves: Hands['moves'] = (id, more) => {
     const m = map.current?.model();
     if (!m || !arranged?.joins.has(id) || model.offline) return [];
-    const own = arranged.groups.find((g) => !isPair(g.id) && g.chats.includes(id));
+    if (m.isles) return ofTasks(m, id, more);
     const some = m.picked.has(id) && m.picked.size > 1 ? [...m.picked] : null;
     if (some) return [{ label: `New group of these ${some.length}`, onPick: () => make(some) }];
-    const other = groups.filter((g) => g.id !== own?.id);
-    const go = (act: Arrange | null) => put(m, id, act);
-    const into = () =>
-      more({
-        label: `A group for ${model.chat(id)?.name}`,
-        items: [...other.map((g) => ({ label: g.name, onPick: () => go(intoGroup(m, id, g.id)) })), ...(other.length ? (['line'] as const) : []), { label: 'New group', onPick: () => make([id]) }],
-      });
-    return [
-      { label: 'Move into group…', title: 'Or drag it there. ⇧ and a click choose several for a new one', onPick: into },
-      ...(own ? [{ label: 'Take out of the group', title: `It is in ${own.name}`, onPick: () => go(outOfGroup(m, id)) }] : []),
-    ];
+    const into = () => more({ label: `A group for ${model.chat(id)?.name}`, items: [{ label: 'New group', onPick: () => make([id]) }] });
+    return [{ label: 'Move into group…', title: 'Or drag it there. ⇧ and a click choose several for a new one', onPick: into }];
   };
   const ofGroup: Hands['ofGroup'] = (id) => {
     const name = nameOf(id);
     if (name === undefined || model.offline) return null;
-    return { label: `More of ${name}`, items: [{ label: 'Rename', onPick: () => setNaming(id) }, { label: 'Remove the group', title: 'Its chats stay on the map', onPick: () => mine.remove(id, KEPT) }] };
+    return { label: `More of ${name}`, items: [{ label: 'Rename', onPick: () => setNaming(id) }, { label: 'Remove the task', title: 'Its chats go to Other chats', onPick: () => mine.remove(id, KEPT, 'its chats are in Other chats') }] };
   };
 
-  const moved = !!arranged?.places.size;
+  const moved = !!arranged?.places.size || [...(arranged?.free?.names.values() ?? [])].some((n) => n.turn);
   const tools: ReactNode = moved && !model.offline && (
-    <button className="hands-tidy" onClick={tidy} title="Puts all that you moved back in the order of the app. Groups stay">
+    <button className="hands-tidy" onClick={tidy} title={arranged?.free ? 'Places all tasks and their chats anew. Who is in which task stays' : 'Puts all that you moved back in the order of the app. Groups stay'}>
       Tidy up
     </button>
   );
@@ -115,6 +137,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     <NameField
       key={naming}
       name={name}
+      isTask={!!arranged?.free}
       onField={(el) => {
         const m = map.current?.model();
         if (!m) return;
@@ -129,11 +152,11 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
       }}
     />
   );
-  return { props: { arranged, onDrop: model.offline ? undefined : onDrop, tools, children }, undo: () => void undo(), moves, ofGroup };
+  return { props: { arranged, onDrop: model.offline ? undefined : onDrop, onPlaced: model.offline ? undefined : onPlaced, tools, children }, undo: () => void undo(), moves, ofGroup };
 }
 
-// free: he did not go on to something else, so the keyboard goes to the name of the group.
-function NameField({ name, onField, onDone }: { name: string; onField(el: HTMLInputElement | null): void; onDone(to: string | null, free: boolean): void }) {
+// free: he did not go on to something else, so the keyboard goes to the name on the map.
+function NameField({ name, isTask, onField, onDone }: { name: string; isTask: boolean; onField(el: HTMLInputElement | null): void; onDone(to: string | null, free: boolean): void }) {
   const over = useRef(false);
   const done = (to: string | null, free: boolean) => {
     if (over.current) return;
@@ -150,7 +173,8 @@ function NameField({ name, onField, onDone }: { name: string; onField(el: HTMLIn
       className="hands-name"
       defaultValue={name}
       maxLength={60}
-      aria-label="Name of the group"
+      data-task={isTask || undefined}
+      aria-label={isTask ? 'Name of the task' : 'Name of the group'}
       onBlur={(e) => done(e.target.value.trim(), !e.relatedTarget)}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || !['Enter', 'Escape'].includes(e.key)) return;

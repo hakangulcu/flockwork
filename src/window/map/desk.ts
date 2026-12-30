@@ -56,9 +56,9 @@ export class Desk {
     return this.do(on, { type: 'tidy_map', projectId: on.project.id, ...(free ? { free } : {}) }, (p) => tidy(p, free), { kept, view });
   }
   // Where the app itself put something on the free map (FreeAct.first). It is no act of his, so there is nothing to take back.
-  first(on: Shown, free: FreeAct, kept: Kept): Promise<boolean> {
+  first(on: Shown, free: FreeAct, kept: Kept, said?: string): Promise<boolean> {
     const what: Arrange = { free: { ...free, first: true } };
-    return this.send(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { projectId: on.project.id, kept }, () => {});
+    return this.send(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { projectId: on.project.id, kept }, () => {}, said);
   }
   rename(on: Shown, groupId: Id, name: string, kept: Kept): Promise<boolean> {
     return this.do(on, { type: 'rename_group', projectId: on.project.id, groupId, name }, (p) => renameGroup(p, groupId, name), { kept });

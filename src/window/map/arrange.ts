@@ -160,7 +160,7 @@ function freeBack(to: Stand['free'], was: Stand['free'], is: Stand['free']): voi
   const spot = (n: FreeName | null | undefined) => n && [n.x, n.y, n.turn];
   for (const [k, n] of changed(was.names, is.names)) {
     const [now, old] = [to.names[k] ?? null, is.names[k] ?? null];
-    if (same(spot(now), spot(old)) || (!old && !now!.turn)) to.names[k] = n && (now?.mid ? { ...n, mid: now.mid } : n);
+    if (same(spot(now), spot(old)) || (!old && !now!.turn)) to.names[k] = n && (now?.mid && (!n.mid || same(n.mid, old?.mid)) ? { ...n, mid: now.mid } : n); // the act changed who keeps his height: that belongs to the order it gives back
   }
   for (const [k, c] of changed(was.cards, is.cards)) if (same(to.cards[k] ?? null, is.cards[k] ?? null)) to.cards[k] = c;
   for (const [k, yes] of changed(was.none, is.none)) if (!!to.none[k] === !!is.none[k]) to.none[k] = yes;

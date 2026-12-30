@@ -17,6 +17,7 @@ import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
+import { OLDER_OF, adopt, countOf as countIn, isShown, isleBy, isleOf, isleOfOlder, titleOf } from './free';
 import { gaps } from './camera';
 import { telling } from './pieces';
 import { clean, wrap } from './text';
@@ -240,7 +241,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const here = all.filter((w) => !older.has(w));
   // Who comes only because he asked who heard something goes again with the answer.
   m.guests = new Set(guests ? here.filter((w) => w.chats.some((c) => guests.has(c.id)) && w.chats.every((c) => m.guests.has(c.id) || !m.byId.has(c.id))).flatMap((w) => w.chats.map((c) => c.id)) : []);
-  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? called(c.id) : '' })));
+  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? called(c.id) : '', of: w.chats[0]!.id })));
 
   const orders = new Map<Id, Message>();
   for (const x of app.messages) if (x.from === 'user' && x.kind === 'user' && !x.byApp && x.status !== 'dropped' && x.status !== 'failed') orders.set(x.to, x);
@@ -320,7 +321,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
     // Who leaves meanwhile leaves his hand too; the rest stays in it.
     const { id } = m.held;
     m.held.all = m.held.all.filter(([c]) => m.byId.get(c.id) === c);
-    if (!m.held.all.length || (!id.startsWith(BUNCH) && !m.byId.has(id))) [m.chosen, m.held] = [m.chosen || m.held.rest, null];
+    if ((!m.held.all.length && !m.held.name) || (!id.startsWith(BUNCH) && !m.byId.has(id))) [m.chosen, m.held] = [m.chosen || m.held.rest, null];
   }
   m.joins = arranged?.joins ?? m.joins;
   for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));
@@ -331,6 +332,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   if (chats.length) m.opened ??= now;
   if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
   inOrder(m);
+  adopt(m, arranged?.free);
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
   for (const c of chats) c.bunch = null;
   const begins = chats.map((c) => (c.name === c.role ? nameParts(c.name)[0] : ''));
@@ -342,6 +344,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
       for (let p = c.parent; p; p = p.parent) if (all.includes(p)) return m.places.has(c.id);
       return true;
     });
+    if (m.isles && own.some((c) => isleOf(m, c) !== isleOf(m, own[0]!))) return [];
     for (const c of own) c.bunch = id;
     return own.length ? [{ id, name, all: ids, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
   });
@@ -466,7 +469,7 @@ const OPENS = 1500; // ms in which it is still opening: what comes later has no 
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
 export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
-const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
+const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || !!isleOfOlder(m, id) || !!isleBy(m, id) || id.startsWith('done:') || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
@@ -843,7 +846,12 @@ export function readerOf(m: Model): { id: string; name: string }[] {
     out.push({ id: a.id, name: `${a.full}, agent of ${a.chat.name}: ${is}` });
   }
   for (const g of m.bunches) out.push({ id: BUNCH + g.id, name: isPair(g.id) ? `${g.name} ${g.chats.map((c) => c.builds).join(', ')}. ${howMany(m, g)}` : `Group ${g.name}: ${g.chats.map((c) => c.name).join(', ')}` });
-  if (m.older.length) out.push({ id: 'older', name: plural(m.older.length, 'older chat') });
+  for (const t of m.isles?.all.filter(isShown) ?? []) {
+    const { text, asks } = countIn(m, t);
+    out.push({ id: BUNCH + t.id, name: `${t.other ? titleOf(t) : `Task ${titleOf(t)}`}: ${[text, asks].filter(Boolean).join(', ')}` });
+    if (t.older.length) out.push({ id: OLDER_OF + t.id, name: `${plural(t.older.length, 'older chat')} of ${titleOf(t)}` });
+  }
+  if (m.older.length && !m.isles) out.push({ id: 'older', name: plural(m.older.length, 'older chat') });
   return out;
 }
 

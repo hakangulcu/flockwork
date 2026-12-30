@@ -49,6 +49,7 @@
 /* what lies outside the window, in the row of the tools: nothing lies on the map itself */
 .wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}.wings-edge [data-is=asks]{color:var(--c-waits)}.wings-edge [data-is=failed]{color:var(--c-failed)}
 /* where a map ends that is cut or was moved: it fades out below the sentence and above the tools. Nothing under these two can be pressed */
+.wings-sorts{position:absolute;left:0;top:0;z-index:1}
 .wings-band{position:absolute;left:0;z-index:2;background:var(--c-ground);opacity:0;pointer-events:none;transition:opacity .2s}
 .wings-band[data-at=top]{top:0;width:calc(var(--head-right,0px) + 90px);height:calc(var(--head-low,0px) + 20px);mask-image:linear-gradient(90deg,#000 calc(100% - 80px),transparent),linear-gradient(#000 calc(100% - 18px),transparent);mask-composite:intersect}
 .wings[data-cut] .wings-band[data-at=top]{width:calc(100% + 90px)}
@@ -60,3 +61,13 @@
 .wings-ask :is(.request,.acts){margin-left:0;margin-right:0}.wings-ask .request{width:100%;margin-top:0;background:var(--c-ground);color:var(--c-ink)}.wings-ask .acts{height:28px;font:var(--c-small)}
 .wings-ask[data-shut] :is(button,a,input,textarea,summary){visibility:hidden}
 .wings-ask .ask-pop{background:var(--c-card);border:1px solid var(--c-edge)}
+
+/* the tasks over the free map: small and flat, so that they are not taken for the projects above them */
+.wings-tabs{position:absolute;left:0;top:0;right:var(--covered,0px);z-index:4;height:38px;padding:8px 24px 0 22px;display:flex;background:var(--c-ground);white-space:nowrap;overflow:clip}
+.wt{flex:none;display:flex;align-items:center;height:26px;margin-right:2px;padding:0 10px;border-radius:7px;color:var(--c-ink2);font:500 13px/26px var(--c-font)}
+button.wt:hover,.wt[aria-pressed=true]{color:var(--c-ink);background:var(--c-hover,var(--c-line))}
+.wt[data-other]{font-weight:400}.wt[data-over]{color:var(--c-ink);box-shadow:inset 0 0 0 1.5px var(--c-ink2)}
+.wt-sign{flex:none;width:13px;height:13px;margin:0 7px 0 -4px;display:grid;place-items:center}.wt-sign>.cw-sign{margin:0}.wt-sign>svg{width:12px;height:12px}.wt-sign>.cw-sign[data-is=ended]{font-size:14px;line-height:13px}
+.wt-name{max-width:210px;overflow:hidden;text-overflow:ellipsis}
+.wt-measure{position:absolute;left:0;top:0;visibility:hidden;display:flex;pointer-events:none}
+.wings:has(>.wings-tabs) .wings-top{top:46px}

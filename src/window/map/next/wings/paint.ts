@@ -2,14 +2,16 @@
 // on the screen than --m-type-least. Colour says who it is; yellow only: waits for him; red only: failed.
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
+import { OLDER_OF, countOf as countIn, isShown, isleOf, sizeOf, titleOf, withKids, type Isle } from './free';
+import { isOn as isWithIt, isThereToPress, onIsle, smallHigh, type Related } from './focus';
 import { foundPlace } from '../../../model';
 import { usedAccount } from '../../../../shared/protocol';
 import { LOOK } from '../../../both/words';
 import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
-import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Detail, type Step, type Talk } from './model';
-import { agentCurve, at, forkX, half, jobCurves, lastBend, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
+import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, talkOf, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Detail, type Step, type Talk } from './model';
+import { agentCurve, at, forkX, half, jobCurves, lastBend, leadCurves, ownFrom, part, smallWay, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
 import { heldOf, piecesOf, question, sentenceOf, type Stands } from './pieces';
@@ -44,6 +46,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
   let onTop = false; // what he holds is painted: above all others, and nothing of it is dimmed
   const lit = (...ids: string[]) => (!onTop && m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, 'dim-heard') : 1);
+  const isles = !!m.isles;
+  const seenOf = (c: Chat) => (isles ? c.vis : 1); // who hangs on a card goes with it when another task is on
+  const hangs = (c: Chat) => (!isles ? 1 : c.parent ? c.parent.vis : (isleOf(m, c)?.seen ?? 1)); // and a line with what it comes from
   const inHand = (a: string, b: string) => m.hand.has(a) && m.hand.has(b);
   const both = (a: string, b: string) => (inHand(a, b) ? 1 : Math.min(lit(a), lit(b)));
   const open = trackAt(m, m.sel)?.id; // the line of the job that is open at the side
@@ -194,15 +199,21 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   // Somebody of it works or asks, or somebody it leads.
   const goesOn = (c: Chat): boolean => !m.offline && (c.works || c.asks !== null || atWorkIn(m, c) || c.agents.some((a) => a.st === 'work') || c.kids.some(goesOn));
+  // The task to which the card that he holds would go, when that is another one than its own.
+  const goesTo = ((): Isle | null => {
+    const c = m.isles && m.held ? m.byId.get(m.held.id) : undefined;
+    return (c?.is === 'chat' && m.isles!.all.find((t) => t.id === m.held!.into && t !== isleOf(m, c) && !m.over)) || null;
+  })();
   function leads(): void {
     // One stroke for all that share a trunk, so that it is not darker than its branches.
     const sets = new Map<string, { alpha: number; ways: Curve[][]; colour?: string; on?: boolean }>();
     const own: { alpha: number; way: Curve[]; failed: boolean }[] = []; // to one that failed, or whose account is used up: behind the fork
     for (const c of m.chats) {
+      if ((goesTo || m.over) && m.held!.id === c.id) continue;
       if ((!c.parent && !c.his) || m.loud.has(c.id) || (m.heard && isWay(m, c))) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const way = leadCurves(m, c);
-      const alpha = c.vis * both(c.id, from) * isThere(c, way);
+      const alpha = c.vis * hangs(c) * both(c.id, from) * isThere(c, way);
       const on = far > 0 && goesOn(c);
       const key = `${from}${alpha.toFixed(2)}${on ? ' on' : ''}`;
       if (!sets.has(key)) sets.set(key, { alpha, ways: [], on });
@@ -281,7 +292,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const [hot, quiet, live] = [isOn(a.id), isSilent(m, a), isLive(a)];
     const dots = calm(m, a.chat);
     const way = agentCurve(m, a);
-    g.globalAlpha = Math.min(1, hot ? 1 : quiet ? ink[1]! : live ? lerp(1, 1.4, far) * (dots ? lerp(ink[0]! * 0.8, 0.9, (a.na ?? 0) * a.chat.open) : ink[0]!) : (dots ? 0.4 : ink[2]!) * a.w! * a.chat.open) * lit(a.id) * a.chat.inside;
+    g.globalAlpha = Math.min(1, hot ? 1 : quiet ? ink[1]! : live ? lerp(1, 1.4, far) * (dots ? lerp(ink[0]! * 0.8, 0.9, (a.na ?? 0) * a.chat.open) : ink[0]!) : (dots ? 0.4 : ink[2]!) * a.w! * a.chat.open) * lit(a.id) * a.chat.inside * seenOf(a.chat);
     g.strokeStyle = a.st === 'failed' ? C.failed : live ? vendor(a.chat) : C.ink3;
     g.lineWidth = Math.max(lerp(0.8, 1.2, far), (hot ? 2.2 : quiet ? one(m, 'line-agent', 1) : live ? one(m, 'line-agent') : one(m, 'line-agent', 2)) * k);
     if (quiet) g.setLineDash([0.5, 6 * k]);
@@ -358,7 +369,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const b = there.get(id);
     if (!b || (after && !there.has(after))) return;
     const [c, d] = who;
-    const alpha = near * a * (d ? lit(of) * Math.min(c.vis, d.vis) : c.vis * both(c.id, 'you'));
+    const alpha = near * a * (d ? lit(of) * Math.min(c.vis, d.vis) : c.vis * hangs(c) * both(c.id, 'you'));
     for (const r of rows) text(r.s, right ? b[2] : b[0], b[1] + r.y, r.size, r.weight, C[r.colour] ?? C.ink2, right ? 'right' : 'left', alpha);
     if (near >= 0.5) hit(of, b[0] - 6, b[1] - 6, b[2] - b[0] + 12, b[3] - b[1] + 12);
   }
@@ -436,7 +447,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const q of m.trips) {
       m.moving = true;
       const ends = 'result' in q.path ? [q.path.result.chat] : 'order' in q.path ? [q.path.order] : 'back' in q.path ? [q.path.back] : [q.path.from, q.path.to];
-      if (ends.every((c) => c.inside < 0.5)) continue; // nor is its line there
+      if (ends.every((c) => c.inside < 0.5) || ends.some((c) => !isWithIt(m, c))) continue; // nor is its line there
       const u = (m.clock - q.t0) / q.ms;
       const e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
       const way = tripCurves(m, q.path);
@@ -508,6 +519,138 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (!m.older.length || slid) return;
     text(older, x, olderAt.y, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
     put(few, fewX, Y(y) + Math.max(r * k, 17) + 17, 12, 400, isOn('older') ? C.ink : C.ink3, far * lit('older'), 'center');
+  }
+
+  /* ---------- the free map: the name of a task, where else he stands ---------- */
+
+  interface Title {
+    t: Isle;
+    lines: string[];
+    size: number;
+    small: number;
+    right: number;
+    base: number; // of its last line
+    count: string;
+    older: string; // the part of it that opens the older ones
+    asks: string;
+    at: Area;
+  }
+  let titlesNow: Title[] | null = null;
+  const isleTitles = (): Title[] => (titlesNow ??= (m.isles?.all ?? []).filter((t) => isShown(t) && t.at && t.seen > 0.02 && m.naming?.id !== t.id).map((t): Title => {
+    const { x, y } = t.him;
+    const [size, low] = [sizeOf(k), Math.max(least, small * k)];
+    const right = X(x + one(m, 'him-r')) - Math.max(5, 10 * k);
+    // As wide as near; from afar it goes on over free ground at its left, up to the next thing there.
+    const beside = (o: { x: number; y: number; vis: number }, up: number, dn: number) => o.vis > 0.3 && o.x < x && o.y - up < y + 44 / k && o.y + dn > y - 34 / k;
+    const next = Math.max(...m.chats.filter((c) => beside(c, c.h! / 2, c.h! / 2)).map((c) => X(c.x + H)), ...m.jobs.filter((j) => beside(j, 30, 40)).map((j) => X(j.x + H)), -Infinity);
+    const free = right - next - 12;
+    const lines = wrapAt(m, titleOf(t), size, 600, Math.max(232 * k, Math.min(240, free), 64), 2);
+    const long = Math.max(...lines.map((s) => widthAt(m, s, size, 600)));
+    const all = countIn(m, t);
+    const count = [all.text, t.roots.length ? plural(t.roots.flatMap(withKids).length, 'chat') : ''].find((s) => widthAt(m, s, low) <= Math.max(free, long)) ?? '';
+    const asks = near < 0.5 ? all.asks : '';
+    const base = Y(y) + size * 0.34;
+    const w = Math.max(long, widthAt(m, count, low), widthAt(m, asks, low));
+    return {
+      t, lines, size, small: low, right, base, count, asks, older: all.older && count.endsWith(all.older) ? all.older : '',
+      at: [right - w, base - size - (lines.length - 1) * Math.round(size * 1.22), right, base + (count ? low * 1.75 : 4) + (asks ? low * 1.35 : 0)],
+    };
+  }));
+  function isleNames(isles: readonly Isle[]): void {
+    const r = one(m, 'him-r');
+    for (const { t, lines, size, small: low, right, base, count, older, asks, at: [x0, top, , foot] } of isleTitles()) {
+      if (!isles.includes(t)) continue;
+      const id = BUNCH + t.id;
+      const into = goesTo === t;
+      const seen = t.seen * (m.heard ? lit(id, ...t.roots.map((c) => c.id)) : 1);
+      g.globalAlpha = t.seen;
+      g.fillStyle = C.ground;
+      g.fillRect(x0 - 4, top - 2, right - x0 + 8, foot - top + 5);
+      lines.forEach((s, i) => put(s, right, base - (lines.length - 1 - i) * Math.round(size * 1.22), size, t.other ? 400 : 600, t.other && !into ? C.ink2 : C.ink, seen, 'right'));
+      if (isOn(id) || into) {
+        const w = widthAt(m, lines.at(-1)!, size, t.other ? 400 : 600);
+        g.fillRect(px(right - w), px(base) + 3, w, 1);
+      }
+      put(count, right, base + low * 1.6, low, 400, C.ink3, seen, 'right');
+      if (asks) put(asks, right, base + low * (count ? 2.95 : 1.6), low, 400, C.waits, seen, 'right');
+      const up = Math.min(top, base - 24); // the hand by which it is moved, however small the map is
+      hit(id, (x0 - 8 - m.tx) / k, (up - 2 - m.ty) / k, (right - x0 + 14) / k, (foot + 4 - up) / k);
+      if (older) {
+        const [oldId, w] = [OLDER_OF + t.id, widthAt(m, older, low)];
+        if (isOn(oldId)) put(older, right, base + low * 1.6, low, 400, C.ink, seen, 'right');
+        hit(oldId, (right - w - 4 - m.tx) / k, (base + 4 - m.ty) / k, (w + 10) / k, (low * 1.6) / k);
+      }
+      if (t.roots.length || t.older.length || t.other || into) continue;
+      const { x, y } = t.him;
+      g.globalAlpha = 0.3 * seen;
+      g.strokeStyle = C.ink;
+      g.lineWidth = Math.max(1, one(m, 'line-lead') * k);
+      g.setLineDash([4, 5]);
+      stroke([[x + r, y, x + r + 20, y, x + r + 60, y, x + r + 80, y]]);
+      g.setLineDash([]);
+      put('Drop a card here', X(x + r + 80) + 10, Y(y) + low * 0.35, low, 400, C.ink3, seen);
+    }
+  }
+  // With one task alone: a chat of another one that talked with it. At its own place its card is as ever, with the name of its task over it;
+  // else a small one stands for it, with their last words. A press on the name goes to that task.
+  function related(q: Related): void {
+    const [c, here] = [m.byId.get(q.id), m.byId.get(q.here)];
+    const t = c?.is === 'chat' ? isleOf(m, c) : undefined;
+    if (c?.is !== 'chat' || here?.is !== 'chat' || !t || q.a < 0.02) return;
+    const size = Math.max(least, small * k);
+    const name = BUNCH + t.id;
+    if (q.own) {
+      const [x, y, said] = [X(c.x + H) - 2, Y(c.y - c.h! / 2) - Math.max(7, 9 * k), cutAt(m, titleOf(t), size, 400, 2 * H * k)];
+      const w = widthAt(m, said, size);
+      put(said, x, y, size, 400, isOn(name) ? C.ink : C.ink3, q.a * c.vis, 'right');
+      if (isOn(name)) g.fillRect(px(x - w), px(y) + 2, w, 1);
+      if (!q.off) hit(name, (x - w - 4 - m.tx) / k, (y - size - 2 - m.ty) / k, (w + 8) / k, (size + 8) / k);
+      return;
+    }
+    const [x, y, high, w] = [here.x + q.dx, here.y + q.dy, smallHigh(m), 2 * H - (q.direct ? 40 : 0)];
+    const talk = talkOf(m, c, here);
+    const last = talk && latest(talk);
+    const alpha = q.a * here.vis;
+    const way = smallWay(m, here, q, high);
+    arrow(last?.from === c ? [...way].reverse().map((s): Curve => [s[6], s[7], s[4], s[5], s[2], s[3], s[0], s[1]]) : way, C.ink, alpha * inkLead, one(m, 'line-talk', 1), true);
+    const [L, top] = [x - H, y - high / 2];
+    box(L, top, w, high, one(m, 'card-r'));
+    g.globalAlpha = alpha;
+    g.fillStyle = C.ground;
+    g.fill();
+    g.strokeStyle = isOn(c.id) ? vendor(c) : C.edge;
+    g.lineWidth = 1;
+    g.stroke();
+    const [pad, room] = [L + 18, w - 36];
+    const less = Math.min(1, (small * k) / least); // small letters do not get smaller than that, so they need more room
+    if (near > 0.5) {
+      const time = last ? when(m, last.at) : '';
+      const its = wrap(m, titleOf(t), small, 400, (room - 30) * less - width(m, time, small), 1)[0]!;
+      sign(c, pad + 5.5, top + 20 * Z, 5.5, alpha);
+      text(its, pad + 19, top + 24.5 * Z, small, 400, isOn(name) ? C.ink : C.ink3, 'left', alpha);
+      if (isOn(name)) g.fillRect(X(pad + 19), px(Y(top + 24.5 * Z)) + 2, width(m, its, small) * k, 1);
+      text(time, L + w - 18, top + 24.5 * Z, small, 400, C.ink3, 'right', alpha);
+      text(wrap(m, c.name, words, 500, room, 1)[0], pad, top + 48 * Z, words, 500, C.ink1, 'left', alpha);
+      text(wrap(m, last?.text ?? '', small, 400, room * less, 1)[0], pad, top + 70 * Z, small, 400, C.ink2, 'left', alpha);
+    } else {
+      const line = Y(top) + high * k * 0.38;
+      put(cutAt(m, titleOf(t), size, 400, room * k), X(pad), line, size, 400, C.ink3, alpha);
+      put(cutAt(m, c.name, size, 500, room * k), X(pad), line + size * 1.3, size, 500, C.ink1, alpha);
+    }
+    if (!q.off && q.a > 0.5) m.hits.push([c.id, L, top, w, high], [name, L, top, w, 32 * Z]);
+  }
+  // Where the card that he holds would belong.
+  function wayTo(t: Isle): void {
+    const c = m.byId.get(m.held!.id) as Chat;
+    const [x0, y0, x1] = [t.him.x + one(m, 'him-r'), t.him.y, c.x - H];
+    const mid = Math.max(40, Math.abs(x1 - x0) / 2);
+    g.globalAlpha = 0.7;
+    g.strokeStyle = C.ink;
+    g.lineWidth = Math.max(1, 1.6 * k);
+    g.setLineDash([5, 5]);
+    stroke([[x0, y0, x0 + mid, y0, x1 - mid, c.y, x1, c.y]]);
+    g.setLineDash([]);
+    g.globalAlpha = 1;
   }
 
   /* ---------- what he put together: its name, and how many it is ---------- */
@@ -701,7 +844,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const long = widthAt(m, name, size, weight);
     // No word stands on a card, on the line above it or on the name of another one.
     const [top, step] = [base - size * 0.72, (t.now ? 116 : 92) * high];
-    const at = cardsNow().filter((b) => b[1] < base + 5 && b[3] > top - 3 && b[2] > left - 6);
+    const at = [...cardsNow(), ...isleTitles().map((q): Area => [q.at[0] - 6, q.at[1], q.at[2], q.at[3]])].filter((b) => b[1] < base + 5 && b[3] > top - 3 && b[2] > left - 6);
     if (step < size * 0.72 + 12 || at.some((b) => b[0] < left + 24)) return;
     const end = Math.min(rightOf(m) - 12, ...at.map((b) => b[0] - 6));
     // Its state in words where its whole name has room beside it.
@@ -1054,7 +1197,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   /* ---------- from afar: the words between the cards, one line each, where nothing else stands ---------- */
 
   function wordsBetween(): void {
-    const taken: Area[] = [...cardsNow().map(([x0, y0, x1, y1]): Area => [x0 - 4, y0 - 3, x1 + 4, y1 + 3]), ...labels, ...m.jobs.map((t): Area => [X(t.x - H) - 4, Y(t.y) - 8, X(t.x + H) + 4, Y(t.y) + 8])];
+    const taken: Area[] = [...cardsNow().map(([x0, y0, x1, y1]): Area => [x0 - 4, y0 - 3, x1 + 4, y1 + 3]), ...labels, ...isleTitles().map((q): Area => [q.at[0] - 8, q.at[1], q.at[2] + 4, q.at[3]]), ...m.jobs.map((t): Area => [X(t.x - H) - 4, Y(t.y) - 8, X(t.x + H) + 4, Y(t.y) + 8])];
     const right = rightOf(m) - 12;
     // Up to the next thing at that height.
     const roomAt = (x: number, y: number) => Math.min(right, ...taken.filter((b) => b[0] > x && b[1] < y + 5 && b[3] > y - 12).map((b) => b[0] - 6)) - x;
@@ -1169,7 +1312,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         if (!part || Math.abs(part[1] - part[7]) > 1) continue;
         const y = Y(part[7]) - 6;
         const [x, room] = between(X(part[0]) + 10, y, X(part[6]) - 10);
-        lay(`you ${c.id}`, `you|${c.id}`, clean(c.order!.text), x, y, room, C.ink2, orders * both(c.id, 'you') * c.vis);
+        lay(`you ${c.id}`, `you|${c.id}`, clean(c.order!.text), x, y, room, C.ink2, orders * both(c.id, 'you') * c.vis * hangs(c));
       }
   }
 
@@ -1177,7 +1320,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   function mark(a: Agent): void {
     if (hidden(a)) return;
-    const alpha = smooth(0.02, 0.2, a.app) * lit(a.id) * (isLive(a) ? 1 : a.chat.open) * a.chat.inside;
+    const alpha = smooth(0.02, 0.2, a.app) * lit(a.id) * (isLive(a) ? 1 : a.chat.open) * a.chat.inside * seenOf(a.chat);
     if (isLive(a)) {
       if (a.st === 'failed' && a.chat.open > 0.5) {
         // A cross: who does not see red sees it too.
@@ -1259,7 +1402,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const live = isLive(a);
     const x = a.x + sg * 14;
     const align = sg > 0 ? 'left' : 'right';
-    const alpha = smooth(0.7, 1, a.app) * lit(a.id) * smooth(0.45, 0.9, a.w!) * seen * c.inside;
+    const alpha = smooth(0.7, 1, a.app) * lit(a.id) * smooth(0.45, 0.9, a.w!) * seen * c.inside * seenOf(c);
     hit(a.id, sg > 0 ? a.x - 8 : a.x - 312, a.y - Math.max(3.5, a.hp! / 2), 320, Math.max(7, a.hp!));
     if (alpha < 0.02) return;
     const quiet = isSilent(m, a);
@@ -1274,7 +1417,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const apart = Math.abs(a.y - c.y);
     const span = c.ext[sd] - a.rx - 26 + (sg < 0 ? (apart > 80 ? 120 : apart > 40 ? 60 : 0) : 0);
     // Left of a wing the words under him may stand: what is said beside a name ends before them, whole or not at all.
-    const roomAt = (y: number) => (sg < 0 && m.older.length && !slid && Math.abs(y - olderAt.y) < 17 ? Math.min(span, x - olderAt.right - 12) : span);
+    const roomAt = (y: number) => (sg < 0 && !m.isles && m.older.length && !slid && Math.abs(y - olderAt.y) < 17 ? Math.min(span, x - olderAt.right - 12) : span);
     const y = a.y - (lines.length - 1) * 8.5 + lerp(5, -3.5, u);
     const y2 = y + (lines.length - 1) * 17 * Z;
     unit(y - 11 * Z, y2 + (u > 0.4 ? 17 * Z : 0));
@@ -1319,7 +1462,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
             const x = sg > 0 ? Math.max(...run.map((q) => q.x)) : Math.min(...run.map((q) => q.x));
             const y = (first.y + last.y) / 2 + 4.5;
             const clear = names.every((n) => Math.abs(n + 5 - y) * k >= 16);
-            if (clear) text(s, x + sg * 13, y, small, 400, isOn(id) ? C.ink : C.ink3, sg > 0 ? 'left' : 'right', near * lit(...run.map((q) => q.id)) * Math.min(...run.map((q) => 1 - q.w!)));
+            if (clear) text(s, x + sg * 13, y, small, 400, isOn(id) ? C.ink : C.ink3, sg > 0 ? 'left' : 'right', near * seenOf(c) * lit(...run.map((q) => q.id)) * Math.min(...run.map((q) => 1 - q.w!)));
             hit(id, sg > 0 ? x + 6 : x - 126, y - 14, 120, 20);
           }
           run = [];
@@ -1348,7 +1491,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const top = c.up.L.filter(stands).at(-1) ?? c.dn.L.find(stands);
     if (top) {
       const [x, y, s] = [top.x - 14, over(top) - 18, counts(own, 400)];
-      const alpha = near * lit(...own.map((a) => a.id));
+      const alpha = near * seenOf(c) * lit(...own.map((a) => a.id));
       const w = width(m, s, small);
       text(s, x, y, small, 400, C.ink3, 'right', alpha);
       text('Single agents', x - w - (k < 1 ? 16 : 12), y, words, 600, C.ink, 'right', alpha);
@@ -1359,7 +1502,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const a = q.up ? (l.filter((x) => x.half === 'up').at(-1) ?? (ahead(c) ? undefined : l[0])) : l[0]; // words stand on the line to those it leads
       if (!a) continue;
       const [x, y] = [a.x + 14, over(a) - (q.up ? 18 : 26)];
-      const alpha = near * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
+      const alpha = near * seenOf(c) * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
       text(q.name, x, y, words, 600, C.ink, 'left', alpha);
       const x1 = x + width(m, q.name, words, 600) + 12;
       const room = (ahead(c) ? Math.min(...c.kids.map((o) => o.x), ...c.jobs.map((t) => t.x)) - H - wide(m, 'fork') : c.x + c.ext.R + 60) - x1 - 14;
@@ -1371,7 +1514,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function dots(c: Chat): void {
     const q = reading(m) * Z;
     const P = c.dots!;
-    const shows = near * smooth(0.6, 1, c.open) * c.inside;
+    const shows = near * smooth(0.6, 1, c.open) * c.inside * seenOf(c);
     // Words that never grow into giant letters.
     const sized = (size: number) => Math.max(least, Math.min(grown(m, size) * k, size * 1.12));
     const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number, over = 18) => {
@@ -1414,7 +1557,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const p of c.parts) {
       if (p.goesOn || (p.there ?? 0) * c.titles! < 0.02) continue;
       const [up, sg] = [p.half === 'up', p.side === 'L' ? -1 : 1];
-      const alpha = near * smooth(0.6, 1, c.open) * c.inside * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
+      const alpha = near * smooth(0.6, 1, c.open) * c.inside * seenOf(c) * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
       const align = sg > 0 ? 'left' : 'right';
       const lh = Math.max(20 * q, 16 / k);
       const y = c.y + (up ? -(p.head + 34 * Z) : p.head + 22 * Z);
@@ -1423,7 +1566,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       // Not "18 of 24": the engine forgets those that ended long ago, so nobody knows how many there were.
       const how = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && !c.few && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
       // Nor over the line that goes down from him.
-      const free = sg < 0 && !c.parent && m.roots.length > 1 ? x - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : wide(m, 'fork') + 14) : Infinity;
+      const free = sg < 0 && !c.parent && !m.isles && m.roots.length > 1 ? x - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : wide(m, 'fork') + 14) : Infinity;
       while (how.length > 1 && width(m, how.join(', '), words) > Math.min(free, wide(m, 'note-w') + 10)) how.pop(); // the card has all of them
       unit(y - 16 * q, y + (up ? 20 * q : lh));
       note(p.squad.key, x, y - (up ? lh - 20 * q : 0), one(m, 'type-team'), 600, C.ink, align, alpha);
@@ -1561,6 +1704,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
     if (!hand) trips();
     names(of(m.bunches, (b) => [BUNCH + b.id]));
+    if (hand && goesTo) wayTo(goesTo);
+    if (m.isles) isleNames(of(m.isles.all, (t) => [BUNCH + t.id]));
     named = [];
     for (const t of of(m.jobs, (t) => [t.lead.id])) track(t);
     m.hits.push(...named); // over the line of every job, and under the cards
@@ -1576,9 +1721,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     gone = false;
     if (!hand && far > 0.01) wordsBetween();
-    if (!hand && (m.chats.length || m.older.length)) him();
+    if (!hand && (m.chats.length || m.older.length) && !m.isles) him();
   };
   layer(false);
+  if (onIsle(m)) [m.hits, m.gone] = [m.hits, m.gone].map((all) => all.filter(([id]) => isThereToPress(m, id))) as [Model['hits'], Model['hits']];
+  for (const q of m.related) related(q);
   if (m.hand.size) layer(true);
   onTop = false;
   tip();
