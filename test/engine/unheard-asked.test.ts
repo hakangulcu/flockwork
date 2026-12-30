@@ -190,10 +190,10 @@ it('gives a chat only what it led itself: not another chat, not one that works f
 
   const task = await h.cmd<Task>({ type: 'create_task', projectId, name: 'Pay later' });
   other.taskId = task.id;
-  expect(await gets('Other')).toContain('This chat works in a task');
+  expect(await gets('Other')).toContain('This chat works in a branch that the app made');
   other.taskId = null;
   git(task.worktreePath!, 'push', '-q', 'origin', task.branch!);
-  expect(await gets('Lead', task.branch!)).toContain('It is the branch of a task');
+  expect(await gets('Lead', task.branch!)).toContain('The app made this branch.');
   expect(await gets('Lead', 'nowhere')).toContain('It is not pushed');
 
   // The lead goes on with an account that may not see who pushed it any more.

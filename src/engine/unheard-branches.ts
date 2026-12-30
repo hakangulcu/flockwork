@@ -430,7 +430,7 @@ export class BranchLooks {
     const lead = this.leadOf(by.chat);
     if (!lead) return { no: 'the app does not know for which chat of the user it was pushed' };
     const inTask = [by.chat, lead.chat].some((c) => timesIn(c, deps.task).some((t) => t.from <= by.at && (!t.to || t.to >= by.at)));
-    if (inTask) return { no: 'a chat of a task pushed it' };
+    if (inTask) return { no: 'a chat of a branch that the app made pushed it' };
     const account = deps.account(lead.accountId);
     if ((account ?? deps.account(lead.chat.accountId))?.provider !== 'claude') return { no: 'no Claude chat led it' };
     if (lead.accountId && !deps.sees(lead.accountId, by.chat)) return { no: "the leading chat's account may not see the one that pushed it" };
@@ -863,7 +863,7 @@ export class BranchLooks {
     const { deps } = this;
     const chat = deps.chat(id);
     if (!chat) return NO_CHAT;
-    if (chat.taskId) return 'This chat works in a task: what was found there stands in the task, in Flockwork.';
+    if (chat.taskId) return 'This chat works in a branch that the app made: what was found there stands at that branch, in Flockwork.';
     const lead = this.leadOf(chat);
     if (lead?.chat.id !== id) return 'Another chat leads this one, and only that one can ask what the user was not told.';
     const { accountId } = lead;
@@ -965,7 +965,7 @@ export class BranchLooks {
   private nothingOn(branch: string, project: Project, accountId: Id, pushed: boolean): string {
     const { deps } = this;
     const task = [...deps.tasks()].find((t) => t.projectId === project.id && [t.branch, t.codeBranch].includes(branch));
-    if (task && [...deps.chats()].every((c) => deps.sees(accountId, c) || !timesIn(c, deps.task).some((t) => t.id === task.id))) return 'It is the branch of a task: what was found stands in the task, in Flockwork.';
+    if (task && [...deps.chats()].every((c) => deps.sees(accountId, c) || !timesIn(c, deps.task).some((t) => t.id === task.id))) return 'The app made this branch. What was found stands at it, in Flockwork.';
     return pushed ? NOTHING : 'It is not pushed, as far as git on this Mac knows.';
   }
 

@@ -388,7 +388,7 @@ it('says why the change was not looked at, for each reason that is not his own c
     cli: [`${NOT}: Claude Code on this Mac does not have a switch that the question needs`],
     unreadable: [`${NOT}: the answer could not be read`],
     failed: [`${NOT}: the question failed`],
-    walls: [`${NOT}: a chat of the task is on an account that you keep separate`],
+    walls: [`${NOT}: a chat of the branch is on an account that you keep separate`],
     refused: [`${NOT}: Sonnet would not read it`],
   });
   expect(says(unseen('account', { says: 'Claude Work is not signed in.' }))).toEqual([`${NOT}. Claude Work is not signed in.`]);
