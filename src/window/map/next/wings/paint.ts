@@ -3,14 +3,15 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { OLDER_OF, countOf as countIn, isShown, isleOf, sizeOf, titleOf, withKids, type Isle } from './free';
+import { isOn as isWithIt, isThereToPress, onIsle, smallHigh, type Related } from './focus';
 import { foundPlace } from '../../../model';
 import { usedAccount } from '../../../../shared/protocol';
 import { LOOK } from '../../../both/words';
 import { BUNCH, OLDER, howMany, isPair, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, low, rests, rightOf, seat, stands } from './edge';
-import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Detail, type Step, type Talk } from './model';
-import { agentCurve, at, forkX, half, jobCurves, lastBend, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
+import { HALVES, WINGS, ahead, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, talkOf, viewOf, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Detail, type Step, type Talk } from './model';
+import { agentCurve, at, forkX, half, jobCurves, lastBend, leadCurves, ownFrom, part, smallWay, tripCurves, type Curve } from './paths';
 import { farWay, isOnWay, isWay, orderOf, waysOf } from './heard';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
 import { heldOf, piecesOf, question, sentenceOf, type Stands } from './pieces';
@@ -45,6 +46,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
   let onTop = false; // what he holds is painted: above all others, and nothing of it is dimmed
   const lit = (...ids: string[]) => (!onTop && m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, m.heard ? 'dim-heard' : 'dim') : 1);
+  const isles = !!m.isles;
+  const seenOf = (c: Chat) => (isles ? c.vis : 1); // who hangs on a card goes with it when another task is on
+  const hangs = (c: Chat) => (!isles ? 1 : c.parent ? c.parent.vis : (isleOf(m, c)?.seen ?? 1)); // and a line with what it comes from
   const inHand = (a: string, b: string) => m.hand.has(a) && m.hand.has(b);
   const both = (a: string, b: string) => (inHand(a, b) ? 1 : Math.min(lit(a), lit(b)));
   const open = trackAt(m, m.sel)?.id; // the line of the job that is open at the side
@@ -198,18 +202,18 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // The task to which the card that he holds would go, when that is another one than its own.
   const goesTo = ((): Isle | null => {
     const c = m.isles && m.held ? m.byId.get(m.held.id) : undefined;
-    return (c?.is === 'chat' && m.isles!.all.find((t) => t.id === m.held!.into && t !== isleOf(m, c))) || null;
+    return (c?.is === 'chat' && m.isles!.all.find((t) => t.id === m.held!.into && t !== isleOf(m, c) && !m.over)) || null;
   })();
   function leads(): void {
     // One stroke for all that share a trunk, so that it is not darker than its branches.
     const sets = new Map<string, { alpha: number; ways: Curve[][]; colour?: string; on?: boolean }>();
     const own: { alpha: number; way: Curve[]; failed: boolean }[] = []; // to one that failed, or whose account is used up: behind the fork
     for (const c of m.chats) {
-      if (goesTo && m.held!.id === c.id) continue;
+      if ((goesTo || m.over) && m.held!.id === c.id) continue;
       if ((!c.parent && !c.his) || m.loud.has(c.id) || (m.heard && isWay(m, c))) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const way = leadCurves(m, c);
-      const alpha = c.vis * both(c.id, from) * isThere(c, way);
+      const alpha = c.vis * hangs(c) * both(c.id, from) * isThere(c, way);
       const on = far > 0 && goesOn(c);
       const key = `${from}${alpha.toFixed(2)}${on ? ' on' : ''}`;
       if (!sets.has(key)) sets.set(key, { alpha, ways: [], on });
@@ -288,7 +292,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const [hot, quiet, live] = [isOn(a.id), isSilent(m, a), isLive(a)];
     const dots = calm(m, a.chat);
     const way = agentCurve(m, a);
-    g.globalAlpha = Math.min(1, hot ? 1 : quiet ? ink[1]! : live ? lerp(1, 1.4, far) * (dots ? lerp(ink[0]! * 0.8, 0.9, (a.na ?? 0) * a.chat.open) : ink[0]!) : (dots ? 0.4 : ink[2]!) * a.w! * a.chat.open) * lit(a.id) * a.chat.inside;
+    g.globalAlpha = Math.min(1, hot ? 1 : quiet ? ink[1]! : live ? lerp(1, 1.4, far) * (dots ? lerp(ink[0]! * 0.8, 0.9, (a.na ?? 0) * a.chat.open) : ink[0]!) : (dots ? 0.4 : ink[2]!) * a.w! * a.chat.open) * lit(a.id) * a.chat.inside * seenOf(a.chat);
     g.strokeStyle = a.st === 'failed' ? C.failed : live ? vendor(a.chat) : C.ink3;
     g.lineWidth = Math.max(lerp(0.8, 1.2, far), (hot ? 2.2 : quiet ? one(m, 'line-agent', 1) : live ? one(m, 'line-agent') : one(m, 'line-agent', 2)) * k);
     if (quiet) g.setLineDash([0.5, 6 * k]);
@@ -365,7 +369,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const b = there.get(id);
     if (!b || (after && !there.has(after))) return;
     const [c, d] = who;
-    const alpha = near * a * (d ? lit(of) * Math.min(c.vis, d.vis) : c.vis * both(c.id, 'you'));
+    const alpha = near * a * (d ? lit(of) * Math.min(c.vis, d.vis) : c.vis * hangs(c) * both(c.id, 'you'));
     for (const r of rows) text(r.s, right ? b[2] : b[0], b[1] + r.y, r.size, r.weight, C[r.colour] ?? C.ink2, right ? 'right' : 'left', alpha);
     if (near >= 0.5) hit(of, b[0] - 6, b[1] - 6, b[2] - b[0] + 12, b[3] - b[1] + 12);
   }
@@ -443,7 +447,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const q of m.trips) {
       m.moving = true;
       const ends = 'result' in q.path ? [q.path.result.chat] : 'order' in q.path ? [q.path.order] : 'back' in q.path ? [q.path.back] : [q.path.from, q.path.to];
-      if (ends.every((c) => c.inside < 0.5)) continue; // nor is its line there
+      if (ends.every((c) => c.inside < 0.5) || ends.some((c) => !isWithIt(m, c))) continue; // nor is its line there
       const u = (m.clock - q.t0) / q.ms;
       const e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
       const way = tripCurves(m, q.path);
@@ -532,7 +536,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     at: Area;
   }
   let titlesNow: Title[] | null = null;
-  const isleTitles = (): Title[] => (titlesNow ??= (m.isles?.all ?? []).filter((t) => isShown(t) && t.at && m.naming?.id !== t.id).map((t): Title => {
+  const isleTitles = (): Title[] => (titlesNow ??= (m.isles?.all ?? []).filter((t) => isShown(t) && t.at && t.seen > 0.02 && m.naming?.id !== t.id).map((t): Title => {
     const { x, y } = t.him;
     const [size, low] = [sizeOf(k), Math.max(least, small * k)];
     const right = X(x + one(m, 'him-r')) - Math.max(5, 10 * k);
@@ -558,8 +562,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (!isles.includes(t)) continue;
       const id = BUNCH + t.id;
       const into = goesTo === t;
-      const seen = m.heard ? lit(id, ...t.roots.map((c) => c.id)) : 1;
-      g.globalAlpha = 1;
+      const seen = t.seen * (m.heard ? lit(id, ...t.roots.map((c) => c.id)) : 1);
+      g.globalAlpha = t.seen;
       g.fillStyle = C.ground;
       g.fillRect(x0 - 4, top - 2, right - x0 + 8, foot - top + 5);
       lines.forEach((s, i) => put(s, right, base - (lines.length - 1 - i) * Math.round(size * 1.22), size, t.other ? 400 : 600, t.other && !into ? C.ink2 : C.ink, seen, 'right'));
@@ -586,6 +590,54 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.setLineDash([]);
       put('Drop a card here', X(x + r + 80) + 10, Y(y) + low * 0.35, low, 400, C.ink3, seen);
     }
+  }
+  // With one task alone: a chat of another one that talked with it. At its own place its card is as ever, with the name of its task over it;
+  // else a small one stands for it, with their last words. A press on the name goes to that task.
+  function related(q: Related): void {
+    const [c, here] = [m.byId.get(q.id), m.byId.get(q.here)];
+    const t = c?.is === 'chat' ? isleOf(m, c) : undefined;
+    if (c?.is !== 'chat' || here?.is !== 'chat' || !t || q.a < 0.02) return;
+    const size = Math.max(least, small * k);
+    const name = BUNCH + t.id;
+    if (q.own) {
+      const [x, y, said] = [X(c.x + H) - 2, Y(c.y - c.h! / 2) - Math.max(7, 9 * k), cutAt(m, titleOf(t), size, 400, 2 * H * k)];
+      const w = widthAt(m, said, size);
+      put(said, x, y, size, 400, isOn(name) ? C.ink : C.ink3, q.a * c.vis, 'right');
+      if (isOn(name)) g.fillRect(px(x - w), px(y) + 2, w, 1);
+      if (!q.off) hit(name, (x - w - 4 - m.tx) / k, (y - size - 2 - m.ty) / k, (w + 8) / k, (size + 8) / k);
+      return;
+    }
+    const [x, y, high, w] = [here.x + q.dx, here.y + q.dy, smallHigh(m), 2 * H - (q.direct ? 40 : 0)];
+    const talk = talkOf(m, c, here);
+    const last = talk && latest(talk);
+    const alpha = q.a * here.vis;
+    const way = smallWay(m, here, q, high);
+    arrow(last?.from === c ? [...way].reverse().map((s): Curve => [s[6], s[7], s[4], s[5], s[2], s[3], s[0], s[1]]) : way, C.ink, alpha * inkLead, one(m, 'line-talk', 1), true);
+    const [L, top] = [x - H, y - high / 2];
+    box(L, top, w, high, one(m, 'card-r'));
+    g.globalAlpha = alpha;
+    g.fillStyle = C.ground;
+    g.fill();
+    g.strokeStyle = isOn(c.id) ? vendor(c) : C.edge;
+    g.lineWidth = 1;
+    g.stroke();
+    const [pad, room] = [L + 18, w - 36];
+    const less = Math.min(1, (small * k) / least); // small letters do not get smaller than that, so they need more room
+    if (near > 0.5) {
+      const time = last ? when(m, last.at) : '';
+      const its = wrap(m, titleOf(t), small, 400, (room - 30) * less - width(m, time, small), 1)[0]!;
+      sign(c, pad + 5.5, top + 20 * Z, 5.5, alpha);
+      text(its, pad + 19, top + 24.5 * Z, small, 400, isOn(name) ? C.ink : C.ink3, 'left', alpha);
+      if (isOn(name)) g.fillRect(X(pad + 19), px(Y(top + 24.5 * Z)) + 2, width(m, its, small) * k, 1);
+      text(time, L + w - 18, top + 24.5 * Z, small, 400, C.ink3, 'right', alpha);
+      text(wrap(m, c.name, words, 500, room, 1)[0], pad, top + 48 * Z, words, 500, C.ink1, 'left', alpha);
+      text(wrap(m, last?.text ?? '', small, 400, room * less, 1)[0], pad, top + 70 * Z, small, 400, C.ink2, 'left', alpha);
+    } else {
+      const line = Y(top) + high * k * 0.38;
+      put(cutAt(m, titleOf(t), size, 400, room * k), X(pad), line, size, 400, C.ink3, alpha);
+      put(cutAt(m, c.name, size, 500, room * k), X(pad), line + size * 1.3, size, 500, C.ink1, alpha);
+    }
+    if (!q.off && q.a > 0.5) m.hits.push([c.id, L, top, w, high], [name, L, top, w, 32 * Z]);
   }
   // Where the card that he holds would belong.
   function wayTo(t: Isle): void {
@@ -1260,7 +1312,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         if (!part || Math.abs(part[1] - part[7]) > 1) continue;
         const y = Y(part[7]) - 6;
         const [x, room] = between(X(part[0]) + 10, y, X(part[6]) - 10);
-        lay(`you ${c.id}`, `you|${c.id}`, clean(c.order!.text), x, y, room, C.ink2, orders * both(c.id, 'you') * c.vis);
+        lay(`you ${c.id}`, `you|${c.id}`, clean(c.order!.text), x, y, room, C.ink2, orders * both(c.id, 'you') * c.vis * hangs(c));
       }
   }
 
@@ -1268,7 +1320,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   function mark(a: Agent): void {
     if (hidden(a)) return;
-    const alpha = smooth(0.02, 0.2, a.app) * lit(a.id) * (isLive(a) ? 1 : a.chat.open) * a.chat.inside;
+    const alpha = smooth(0.02, 0.2, a.app) * lit(a.id) * (isLive(a) ? 1 : a.chat.open) * a.chat.inside * seenOf(a.chat);
     if (isLive(a)) {
       if (a.st === 'failed' && a.chat.open > 0.5) {
         // A cross: who does not see red sees it too.
@@ -1350,7 +1402,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const live = isLive(a);
     const x = a.x + sg * 14;
     const align = sg > 0 ? 'left' : 'right';
-    const alpha = smooth(0.7, 1, a.app) * lit(a.id) * smooth(0.45, 0.9, a.w!) * seen * c.inside;
+    const alpha = smooth(0.7, 1, a.app) * lit(a.id) * smooth(0.45, 0.9, a.w!) * seen * c.inside * seenOf(c);
     hit(a.id, sg > 0 ? a.x - 8 : a.x - 312, a.y - Math.max(3.5, a.hp! / 2), 320, Math.max(7, a.hp!));
     if (alpha < 0.02) return;
     const quiet = isSilent(m, a);
@@ -1410,7 +1462,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
             const x = sg > 0 ? Math.max(...run.map((q) => q.x)) : Math.min(...run.map((q) => q.x));
             const y = (first.y + last.y) / 2 + 4.5;
             const clear = names.every((n) => Math.abs(n + 5 - y) * k >= 16);
-            if (clear) text(s, x + sg * 13, y, small, 400, isOn(id) ? C.ink : C.ink3, sg > 0 ? 'left' : 'right', near * lit(...run.map((q) => q.id)) * Math.min(...run.map((q) => 1 - q.w!)));
+            if (clear) text(s, x + sg * 13, y, small, 400, isOn(id) ? C.ink : C.ink3, sg > 0 ? 'left' : 'right', near * seenOf(c) * lit(...run.map((q) => q.id)) * Math.min(...run.map((q) => 1 - q.w!)));
             hit(id, sg > 0 ? x + 6 : x - 126, y - 14, 120, 20);
           }
           run = [];
@@ -1439,7 +1491,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const top = c.up.L.filter(stands).at(-1) ?? c.dn.L.find(stands);
     if (top) {
       const [x, y, s] = [top.x - 14, over(top) - 18, counts(own, 400)];
-      const alpha = near * lit(...own.map((a) => a.id));
+      const alpha = near * seenOf(c) * lit(...own.map((a) => a.id));
       const w = width(m, s, small);
       text(s, x, y, small, 400, C.ink3, 'right', alpha);
       text('Single agents', x - w - (k < 1 ? 16 : 12), y, words, 600, C.ink, 'right', alpha);
@@ -1450,7 +1502,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const a = q.up ? (l.filter((x) => x.half === 'up').at(-1) ?? (ahead(c) ? undefined : l[0])) : l[0]; // words stand on the line to those it leads
       if (!a) continue;
       const [x, y] = [a.x + 14, over(a) - (q.up ? 18 : 26)];
-      const alpha = near * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
+      const alpha = near * seenOf(c) * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
       text(q.name, x, y, words, 600, C.ink, 'left', alpha);
       const x1 = x + width(m, q.name, words, 600) + 12;
       const room = (ahead(c) ? Math.min(...c.kids.map((o) => o.x), ...c.jobs.map((t) => t.x)) - H - wide(m, 'fork') : c.x + c.ext.R + 60) - x1 - 14;
@@ -1462,7 +1514,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function dots(c: Chat): void {
     const q = reading(m) * Z;
     const P = c.dots!;
-    const shows = near * smooth(0.6, 1, c.open) * c.inside;
+    const shows = near * smooth(0.6, 1, c.open) * c.inside * seenOf(c);
     // Words that never grow into giant letters.
     const sized = (size: number) => Math.max(least, Math.min(grown(m, size) * k, size * 1.12));
     const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number, over = 18) => {
@@ -1505,7 +1557,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const p of c.parts) {
       if (p.goesOn || (p.there ?? 0) * c.titles! < 0.02) continue;
       const [up, sg] = [p.half === 'up', p.side === 'L' ? -1 : 1];
-      const alpha = near * smooth(0.6, 1, c.open) * c.inside * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
+      const alpha = near * smooth(0.6, 1, c.open) * c.inside * seenOf(c) * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
       const align = sg > 0 ? 'left' : 'right';
       const lh = Math.max(20 * q, 16 / k);
       const y = c.y + (up ? -(p.head + 34 * Z) : p.head + 22 * Z);
@@ -1672,6 +1724,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (!hand && (m.chats.length || m.older.length) && !m.isles) him();
   };
   layer(false);
+  if (onIsle(m)) [m.hits, m.gone] = [m.hits, m.gone].map((all) => all.filter(([id]) => isThereToPress(m, id))) as [Model['hits'], Model['hits']];
+  for (const q of m.related) related(q);
   if (m.hand.size) layer(true);
   onTop = false;
   tip();

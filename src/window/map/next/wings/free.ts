@@ -7,6 +7,7 @@ import { REM, type Spot } from '../../arrange';
 import type { Box, Laid } from '../hands/column';
 import { BUNCH, ground, laidOut, planOf, type Free, type Held } from '../hands/places';
 import { ease, level, mix, one, type Chat, type Model } from './model';
+import { onIsle } from './focus';
 import { half } from './paths';
 import { width, wrap } from './text';
 import { groundOf } from './tracks';
@@ -26,6 +27,7 @@ export interface Isle {
   kept: { name: boolean; mid: boolean; order: ReadonlySet<Id> }; // what the project has of these
   roots: Chat[];
   older: Id[];
+  seen: number; // 0: another task is on (focus.ts), and nothing of this one is drawn
   laid: (Laid & { key: string; arranged: string }) | null; // its chats, seen from its name
 }
 export interface Isles {
@@ -108,6 +110,7 @@ export function adopt(m: Model, free: Free | undefined): void {
       kept: { name: !!kept, mid: !!kept?.mid, order: new Set(free.order.get(id)) },
       roots: order.flatMap((x) => its.find((c) => c.id === x) ?? []),
       older: [...m.older.filter((o) => (free.of.get(o.of ?? o.id) ?? OTHER) === id).map((o) => o.id), ...over.filter(([, of]) => of === id).map(([c]) => c)],
+      seen: old?.seen ?? 1,
       laid: old?.laid ?? null,
     };
   });
@@ -171,7 +174,7 @@ export function nameBox(m: Model, t: Isle, { x, y }: Spot): Box {
   const long = Math.max(count, Math.min(240, width(m, titleOf(t), 14, 600)));
   return [x + r - (6 + long) / k, y - 14 / k, x + r, y + 40 / k];
 }
-export const nameGround = (m: Model): Box[] => m.isles!.all.filter(stands).map((t) => nameBox(m, t, t.him));
+export const nameGround = (m: Model, only?: Isle): Box[] => m.isles!.all.filter((t) => stands(t) && (!only || t === only)).map((t) => nameBox(m, t, t.him));
 
 // All ground of a task whose name stands there.
 export function groundsOf(m: Model, t: Isle, { x, y }: Spot): Box[] {
@@ -201,7 +204,7 @@ export function groundsOf(m: Model, t: Isle, { x, y }: Spot): Box[] {
 export const around = (all: readonly Box[]): Box => [Math.min(...all.map((q) => q[0])), Math.min(...all.map((q) => q[1])), Math.max(...all.map((q) => q[2])), Math.max(...all.map((q) => q[3]))];
 const moved = (all: readonly Box[], { x, y }: Spot): Box[] => all.map((b) => [b[0] + x, b[1] + y, b[2] + x, b[3] + y]);
 const near = (a: Box, b: Box, room: number): boolean => a[0] < b[2] + room && b[0] < a[2] + room && a[1] < b[3] + room && b[1] < a[3] + room;
-const meets = (a: readonly Box[], b: readonly Box[], room: number): boolean => near(around(a), around(b), room) && a.some((p) => b.some((s) => near(p, s, room)));
+export const meets = (a: readonly Box[], b: readonly Box[], room: number): boolean => near(around(a), around(b), room) && a.some((p) => b.some((s) => near(p, s, room)));
 // Whether something stands free of all these once it moved so far. Asked of thousands of ways: the two that met last are looked at first.
 interface Block { all: readonly Box[]; air: number }
 function freeOf(own: readonly Box[], there: readonly Block[]): (w: Spot, air?: number) => boolean {
@@ -457,6 +460,7 @@ export function isleUnder(m: Model, held: Held, at: Spot): Id | null {
     const lines: Box = cards.length ? [x, Math.min(y, ...cards.map((b) => b[1])), Math.max(x + 60, ...cards.map((b) => b[0])), Math.max(y, ...cards.map((b) => b[3]))] : [x, y - REACH, x + 420, y + REACH];
     return Math.min(...[...cards, lines, nameBox(m, t, t.him)].map((b) => Math.hypot(Math.max(b[0] - at.x, 0, at.x - b[2]), Math.max(b[1] - at.y, 0, at.y - b[3]))));
   };
-  const [it] = m.isles!.all.filter((t) => stands(t) || t === own).map((t) => ({ t, d: far(t) })).sort((a, b) => a.d - b.d);
+  const on = onIsle(m);
+  const [it] = m.isles!.all.filter((t) => (stands(t) && (!on || t === on)) || t === own).map((t) => ({ t, d: far(t) })).sort((a, b) => a.d - b.d);
   return it && it.d < REACH ? it.t.id : own.id;
 }

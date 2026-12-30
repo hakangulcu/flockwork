@@ -474,6 +474,24 @@ function lead(m: Model, c: Chat): Curve[] {
   return past(m, p ? fork(m, p.x + half(m), y, c.x, lineY(c), p, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, x, y, c.x, lineY(c), null, true), c, p);
 }
 // The line to a job comes in where its own line begins. It goes around what stands in its way, as that to a card does.
+// To the small card that stands for a chat of another task (focus.ts).
+export function smallWay(m: Model, here: Chat, { id, dx, dy, direct, corner }: { id: string; dx: number; dy: number; direct: boolean; corner: boolean }, high: number): Curve[] {
+  const H = half(m);
+  return kept(m, `small ${id} ${here.id} ${Math.round(dx)} ${Math.round(dy)}`, () => {
+    const [x0, x1, y] = [here.x + H, here.x + dx - H, here.y + dy];
+    if (corner) {
+      const [x, down, r] = [x0 - 20, Math.sign(dy), 14];
+      return [straight(x, here.y + (down * here.h!) / 2, x, y - down * r), [x, y - down * r, x, y - (down * r) / 2, x + r / 2, y, x + r, y], straight(x + r, y, x1, y)];
+    }
+    if (direct && Math.abs(dx) < 1) return [straight(here.x - H + 34, here.y + (Math.sign(dy) * here.h!) / 2, here.x - H + 34, y - (Math.sign(dy) * high) / 2)];
+    if (direct) {
+      const d = (x1 - x0) / 2;
+      return [[x0, lineY(here), x0 + d, lineY(here), x1 - d, y, x1, y]];
+    }
+    const end = { id: `small ${id}`, parent: null, away: true, x: here.x + dx, y, vis: 1, h: high, kept: 0, card: { up: high / 2, dn: high / 2 }, U: high / 2, D: high / 2, ext: { L: H, R: H }, open: 0, foldW: 0, foldH: 0, kids: [], jobs: [], agents: [], shut: null, opens: null, bow: { L: H, R: H } } as unknown as Chat;
+    return talk(m, here, end, none());
+  });
+}
 export const jobCurves = (m: Model, t: Track): Curve[] => kept(m, t.id, () => past(m, fork(m, t.lead.x + half(m), lineY(t.lead), t.x, t.y, t.lead, false), asEnd(m, t), t.lead));
 // So it is an end of a line: as wide as a card, and as high as the line.
 function asEnd(m: Model, { id, lead, x, y, vis }: Track): Chat {

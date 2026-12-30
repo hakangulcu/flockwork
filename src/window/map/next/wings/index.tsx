@@ -23,9 +23,11 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, byWheel, endOf, fit, fitTo, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, toTask, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
+import { TaskTabs } from './TaskTabs';
+import { TABS, isThereToPress, onIsle, isSmall, tabsOf } from './focus';
 import { isShown, isleBy, isleOfOlder, remembered, toTell, type Recalled } from './free';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
@@ -85,6 +87,7 @@ export interface WingsHandle {
   point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
   model(): Model;
   draw(): void; // something in the model is another one now
+  back(): boolean; // from one task alone to all of them, as he saw them before; false: there was none
 }
 
 const BEAT = 15_000; // ages go on by themselves
@@ -184,6 +187,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [away, setAway] = useState(false); // from so far that no names of agents stand there
   const size = useRef<HTMLButtonElement>(null); // written in each frame of a zoom: nothing else of the page changes for it
   const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
+  const [tab, setTab] = useState<{ on: Id | null; over: Id | null }>({ on: null, over: null }); // which task stands there alone, and over which he holds a card
   const [edges, setEdges] = useState<Outside[]>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
@@ -264,14 +268,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
       const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * m.k, covered.current);
       close(box, id, shut);
-      box.style.opacity = String(seen);
+      box.style.opacity = String(m.isles ? Math.min(seen, c.vis) : seen); // it fades with its card when another task is on
       // Its words go where a band begins, as those of the canvas; at the sides they stay while he moves the map.
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];
       const cut = !!c.shut || !!c.begins || (isLoose(m) && !isClear(m, x0, by, x1, by + high * m.k, 0));
       // It comes into sight once its card has grown round it: before, it would lie over the next one.
       const waits = !box.dataset.stood && (!c[c.folded ? 'askF' : 'askH'] || (c.h! < c.t!.h && by + high * m.k > (c.y + c.h! / 2) * m.k + m.ty));
       if (!waits) box.dataset.stood = 'true';
-      box.style.visibility = seen < 0.02 || other || cut || waits ? 'hidden' : '';
+      box.style.visibility = seen < 0.02 || other || cut || waits || (m.isles && c.vis < 0.02) ? 'hidden' : '';
       if (!other) hasButtons(m, c, high, more);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
@@ -281,10 +285,13 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const other = m.isles ? m.isles.all.find((t) => t.other)! : m;
     if (sorter.current) {
       sorter.current.style.transform = `translate(${other.him.x * m.k + m.tx}px,${(other.him.y + 60) * m.k + m.ty}px)`;
-      sorter.current.style.visibility = m.isles && !isShown(m.isles.all.at(-1)!) ? 'hidden' : '';
+      const its = m.isles?.all.at(-1);
+      sorter.current.style.visibility = its && (!isShown(its) || (onIsle(m) ?? its) !== its) ? 'hidden' : '';
     }
     m.alive = true;
     setFree(isLoose(m));
+    const [on, over] = [onIsle(m)?.id ?? null, m.over];
+    setTab((was) => (was.on === on && was.over === over ? was : { on, over }));
     setNames(canName(m));
     setEnd(endOf(m));
     setAway(m.near < 0.5);
@@ -487,16 +494,17 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const m = model.current!;
     const some = m.byId.get(id.replace(/:all$/, ''));
     if (some?.is === 'chat' && some.asked) return (toggle(m, id), wake());
-    const g = m.bunches.find((b) => BUNCH + b.id === id);
     const isle = isleBy(m, id);
-    if (g || isle) {
+    if (isle) return (toTask(m, isle), wake());
+    const g = m.bunches.find((b) => BUNCH + b.id === id);
+    if (g) {
       const at = root.current!.getBoundingClientRect();
       const from = document.activeElement as HTMLElement | null;
-      const [x, y] = g ? [Math.min(...g.chats.map((c) => c.x - half(m))), g.frame.y + 30] : [isle!.him.x, isle!.him.y + 40];
-      return call.current.onGroup?.((g ?? isle)!.id, { x: at.left + x * m.k + m.tx, y: at.top + y * m.k + m.ty }, from?.dataset.reach === id ? from : null);
+      const [x, y] = [Math.min(...g.chats.map((c) => c.x - half(m))), g.frame.y + 30];
+      return call.current.onGroup?.(g.id, { x: at.left + x * m.k + m.tx, y: at.top + y * m.k + m.ty }, from?.dataset.reach === id ? from : null);
     }
     const t = thingOf(m, id);
-    if (t) call.current.onOpen(t);
+    if (t) (bring(m, id), call.current.onOpen(t));
   }, [wake]);
   const menuAt = useCallback((id: string, x: number, y: number, from: HTMLElement | null) => {
     if (id.startsWith(BUNCH)) return call.current.onGroup?.(id.slice(BUNCH.length), { x, y }, from);
@@ -528,6 +536,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   useLayoutEffect(() => {
     const m = model.current!;
     const at = sel && (m.within.get(sel) ?? (m.byId.has(sel) ? sel : (trackWith(m, sel)?.id ?? sel))); // of one short question: the card of all of them; of an agent that does a job: that job
+    if (at && at !== m.sel) bring(m, at);
     [m.sel, m.stands] = [at, stands];
     // Who was pressed unfolds; the one before folds up.
     const o1 = at ? m.byId.get(at) : undefined;
@@ -567,6 +576,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // Nothing he does to the page while he holds something may lose it: Escape puts it back, and so does whatever ends the drag.
     const letGo = () => {
       drag = null;
+      m.over = null;
       release(m);
       run.current.dragged = false;
       el.style.cursor = '';
@@ -595,7 +605,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     run.current.along = () => {
       if (!drag || !m.held || !el.clientWidth) return false; // or another page is in front
       const [x, y] = spot({ clientX: drag.x, clientY: drag.y });
-      if (!along(m, { x, y }, m.VW - covered.current)) return false;
+      if (m.isles && y < TABS) return false; // there are the tabs: he brings it to one of them
+      if (!along(m, { x, y: m.isles && y < m.VH / 2 ? y - TABS : y }, m.VW - covered.current)) return false;
       hand();
       return true;
     };
@@ -653,6 +664,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (drag.holds && !m.held) return; // it was removed while he held it: the map stays where it is
       run.current.dragged = true;
       el.style.cursor = 'grabbing';
+      const c = m.held && m.byId.get(m.held.id);
+      m.over = (m.isles && c?.is === 'chat' && !c.parent && m.joins.has(c.id) && document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest<HTMLElement>('[data-tab]')?.dataset.tab).find(Boolean)) || null;
       if (m.held) hand();
       else pan(m, dx, dy);
       wake();
@@ -680,7 +693,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       el.style.cursor = '';
       if (m.held) {
         const { held } = m;
-        if (was) {
+        if (was && (m.over || !m.isles || spot(e)[1] >= TABS)) { // the row of tabs is no ground: beside a tab it goes back
           m.dropped = { id: held.id, places: placesOf(m), until: m.clock + 250 };
           call.current.onDrop?.(m, held);
         }
@@ -767,13 +780,18 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       point: (id: Id | null) => act((m) => (m.points = id)),
       model: () => model.current!,
       draw: wake,
+      back: () => {
+        const did = fromTask(model.current!);
+        if (did) wake();
+        return did;
+      },
       names: () => {
         act((m) => moreNames(m, m.VW - covered.current));
         drawAgain();
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id) ?? trackAt(m, id);
-        if (o) show(m, id, covered.current);
+        if (o) (bring(m, id), show(m, id, covered.current));
       }),
     };
   }, [wake]);
@@ -783,6 +801,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   const m = model.current;
   // With a chat open at the side the sentence keeps 24 px to it (values.css: it begins at 32, 600 20px).
+  const tabs = m ? tabsOf(m) : [];
+  const isThere = m && tab.on ? ({ id }: Reached) => isThereToPress(m, id) || isSmall(m, id) || !!isleBy(m, id) : () => true; // the keyboard finds nobody who is hidden
   const say = m ? topOf(m, counts, (s) => !sideWidth || 32 + m.measure(s, font(20, 600)) + 24 <= m.VW - sideWidth) : null;
   const isNarrow = !!m && sideWidth > 0 && m.VW - sideWidth >= 100 && m.VW - sideWidth < 400;
   const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No chat asks you"
@@ -797,12 +817,26 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   return (
     <div ref={root} className="wings" data-free={free || undefined} style={{ '--covered': `${!m || m.VW - sideWidth < 100 ? 0 : sideWidth}px` } as CSSProperties}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
-      <Reach ref={reach} bodies={bodies} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
+      <Reach ref={reach} bodies={bodies.filter(isThere)} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (
         <Ask key={c.id} id={c.id} folded={c.folded} all={askers.current} wake={wake} show={tools.show}>
           {x}
         </Ask>
       ))}
+      {tabs.length > 0 && (
+        <TaskTabs
+          tabs={tabs}
+          on={tab.on}
+          over={tab.over}
+          room={m!.VW - (m!.VW - sideWidth < 100 ? 0 : sideWidth)}
+          onPick={(id) => {
+            const t = m!.isles?.all.find((q) => q.id === id);
+            if (t) toTask(m!, t);
+            else fromTask(m!);
+            wake();
+          }}
+        />
+      )}
       {sorts && <div ref={sorter} className="wings-sorts">{sorts}</div>}
       <div className="wings-band" data-at="top" />
       <div className="wings-band" data-at="foot" />

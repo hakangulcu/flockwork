@@ -11,10 +11,15 @@ import { arrangedOf, freeToKeep, toKeep } from '../hands/arranged';
 import { BUNCH, carry } from '../hands/places';
 import { droppedFree, intoTask, newTask } from '../hands/tasks';
 import { grab, release } from '../hands/view';
-import { byHand, look, resized, settle, tick } from './camera';
+import { bring, byHand, fit, fromTask, look, resized, settle, tick, toTask } from './camera';
+import { canAnswer, outside } from './edge';
+import { isOn, isThereToPress, tabsOf } from './focus';
 import { countOf, groundsOf, isleOf, remembered, seatOf, toTell, type Isle } from './free';
 import { layout, sized } from './layout';
-import { newModel, valuesOf, type Chat, type Model } from './model';
+import { paint, type Palette } from './paint';
+import { half } from './paths';
+import { inRow } from './TaskTabs';
+import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
@@ -257,6 +262,7 @@ it('the chats of a finished branch count as older in their task, which stays wit
   const m = s.open();
   expect(isle(m, 't2')).toMatchObject({ roots: [], older: [...ids].sort() });
   expect(countOf(m, isle(m, 't2'))).toMatchObject({ text: '2 older chats', older: '2 older chats' });
+  expect(tabsOf(m).map((t) => t.name)).toContain('Checkout faults');
 });
 it('"Tidy up" places all of them anew, and taking it back brings every place back', () => {
   const s = shop();
@@ -276,4 +282,150 @@ it('"Tidy up" places all of them anew, and taking it back brings every place bac
   s.show(m);
   frames(m);
   expect(moved(m, was)).toEqual([]);
+});
+
+/* ---------- one task alone ---------- */
+
+const lookOf = (m: Model) => [m.k, m.tx, m.ty].map((v) => Math.round(v * 1000) / 1000);
+const inWindow = (m: Model, c: Chat) => (c.x - half(m)) * m.k + m.tx >= 0 && (c.x + half(m)) * m.k + m.tx <= m.VW - m.side && (c.y - c.h! / 2) * m.k + m.ty >= m.top.bottom && (c.y + c.h! / 2) * m.k + m.ty <= m.VH;
+// Whether his press on Allow would count, as the window asks it in each frame.
+const allows = (m: Model, c: Chat) => {
+  const [x, y] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty];
+  return canAnswer(m, c, x, y, x + 2 * (half(m) - one(m, 'card-pad')) * m.k, y + 90 * m.k, m.side);
+};
+const paint1 = (m: Model) => {
+  const g = new Proxy({}, { get: (_, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 7 }) : () => {}), set: () => true }) as CanvasRenderingContext2D;
+  paint(m, g, { ...Object.fromEntries(COLOURS.map((n) => [n, '#000'])), dark: true } as Palette, 1, false);
+};
+
+it('a press on a task brings it whole into the window, nobody changes place, and the way back leads to the exact view from before', () => {
+  for (const which of ['usual', 'full']) for (const his of [true, false]) {
+    const m = shop(which).open();
+    if (his) (byHand(m), ([m.k, m.tx, m.ty] = [0.9, 40, -60]));
+    frames(m);
+    const [was, before] = [stood(m), lookOf(m)];
+    for (const t of m.isles!.all.slice(0, 3)) {
+      toTask(m, t);
+      frames(m);
+      expect(moved(m, was)).toEqual([]);
+      expect(m.chats.filter((c) => c.vis > 0).every((c) => isOn(m, c) && inWindow(m, c)), `${which} ${t.id}`).toBe(true);
+      expect(t.roots.every((c) => c.vis === 1)).toBe(true);
+    }
+    if (his) fromTask(m);
+    else fit(m);
+    frames(m);
+    expect(lookOf(m)).toEqual(before);
+    expect(m.chats.every((c) => c.vis === 1)).toBe(true);
+    expect(moved(m, was)).toEqual([]);
+  }
+});
+it('who is hidden cannot be pressed, and Allow is there only once its card is whole again', () => {
+  const m = shop().open(2054, 1200);
+  const gift = chat(m, 'Gift card used twice');
+  Object.assign(gift, { askH: 90, askF: 42 });
+  frames(m);
+  for (let i = 0; i < 60; i++) paint1(m);
+  expect(allows(m, gift)).toBe(true);
+  expect(m.hits.some(([id]) => id === gift.id)).toBe(true);
+  toTask(m, isle(m, 't0'));
+  expect(allows(m, gift)).toBe(false); // from the first frame, while it still fades
+  for (let i = 0; i < 100; i++) {
+    frames(m, 1);
+    paint1(m);
+    expect([allows(m, gift), m.hits.filter(([id]) => !isThereToPress(m, id) && !m.related.some((g) => id === g.id || isleOf(m, m.byId.get(g.id) as Chat)!.id === id.slice(BUNCH.length)))]).toEqual([false, []]);
+  }
+  expect(m.hits.some(([id]) => id === gift.id)).toBe(false);
+  fromTask(m);
+  for (let i = 0; i < 100; i++) (frames(m, 1), paint1(m), allows(m, gift) && expect(gift.vis).toBeGreaterThan(0.98));
+  expect(allows(m, gift)).toBe(true);
+});
+it('who talked with the task stands there with it: at his own place where both fit, else as a small card that nothing lies under', () => {
+  const by = (m: Model) => m.related.map((g) => [(m.byId.get(g.id) as Chat).name, g.own]).sort();
+  const high = shop().open(2054, 1300);
+  toTask(high, isle(high, 't1'));
+  frames(high);
+  expect(by(high)).toEqual([['Bill of November', true], ['Tax is rounded twice', true]]);
+  expect(chat(high, 'Bill of November').vis).toBe(1);
+  const m = shop().open();
+  toTask(m, isle(m, 't1'));
+  frames(m);
+  expect(by(m)).toEqual([['Bill of November', false], ['Tax is rounded twice', false]]);
+  paint1(m);
+  const bill = m.hits.find(([id]) => id === chat(m, 'Bill of November').id)!;
+  for (const c of m.chats.filter((q) => isOn(m, q))) expect(bill[1] > c.x + half(m) || bill[1] + bill[3] < c.x - half(m) || bill[2] > c.y + c.h! / 2 || bill[2] + bill[4] < c.y - c.h! / 2).toBe(true);
+  // He opens it: the map stays. One of another task that does not stand there brings its own.
+  const at = lookOf(m);
+  bring(m, chat(m, 'Bill of November').id);
+  frames(m);
+  expect([m.on!.id, lookOf(m)]).toEqual(['t1', at]);
+  bring(m, chat(m, 'Servers at night').id);
+  expect(m.on!.id).toBe('t0');
+});
+it('the task moves over for the side as long as it does not get small, and not once he moved the map', () => {
+  const m = shop().open();
+  toTask(m, isle(m, 't1'));
+  frames(m);
+  m.side = 420;
+  frames(m);
+  expect(m.chats.filter((c) => isOn(m, c)).every((c) => inWindow(m, c))).toBe(true);
+  m.side = 0;
+  frames(m);
+  const whole = lookOf(m);
+  byHand(m);
+  m.tx += 90;
+  const his = lookOf(m);
+  m.side = 420;
+  frames(m);
+  expect(lookOf(m)).toEqual(his);
+  expect(his).not.toEqual(whole);
+  // Too wide for what is left: it keeps its size.
+  const n = shop().open(1392, 816);
+  toTask(n, isle(n, 't1'));
+  frames(n);
+  const k = n.k;
+  n.side = 700;
+  frames(n);
+  expect(n.k).toBe(k);
+});
+it('the words at the edge count only whom the tab shows; without the task that is on all come back', () => {
+  const s = shop();
+  const m = s.open();
+  byHand(m);
+  [m.k, m.tx, m.ty] = [1, 0, -5000];
+  frames(m);
+  const all = outside(m).reduce((n, o) => n + o.n, 0);
+  toTask(m, isle(m, 't2'));
+  frames(m);
+  expect(outside(m)).toEqual([]);
+  byHand(m);
+  m.ty -= 5000;
+  frames(m);
+  expect(all).toBe(m.chats.length);
+  expect(outside(m).reduce((n, o) => n + o.n, 0)).toBe(m.chats.filter((c) => isOn(m, c)).length);
+  removeGroup(s.project, s.tasks, 't2');
+  s.show(m);
+  frames(m);
+  expect(m.on).toBeNull();
+  expect(m.chats.every((c) => c.vis === 1)).toBe(true);
+});
+it('with a task alone a card goes to none of the hidden ones, and none of them is taken', () => {
+  const s = shop();
+  const m = s.open();
+  const [c, tax] = [chat(m, 'Compare two models'), chat(m, 'Titles with accents')];
+  toTask(m, isle(m, 't1'));
+  frames(m);
+  grab(m, tax.id);
+  expect(m.held).toBeNull();
+  drag(s, m, c.id, tax.x - c.x, tax.y - c.y);
+  expect(isleOf(m, c)!.id).toBe('t1');
+  expect(lies(m)).toEqual([]);
+});
+it('a tab has the sign of what needs him most, and what has no room goes behind "more", never the one that is on', () => {
+  const s = shop();
+  const m = s.open();
+  expect(tabsOf(m).map((t) => [t.name, t.sign])).toEqual([['AWS costs', 'works'], ['AI pipeline', 'works'], ['Checkout faults', 'asks'], ['Other chats', null]]);
+  const tabs = ['a', 'b', 'c', 'd'].map((id) => ({ id }));
+  expect(inRow(tabs, [100, 100, 100, 100], 60, null, 400)).toEqual(['a', 'b', 'c', 'd']);
+  expect(inRow(tabs, [100, 100, 100, 100], 60, null, 390)).toEqual(['a', 'b', 'c']);
+  expect(inRow(tabs, [100, 100, 100, 100], 60, 'd', 390)).toEqual(['a', 'b', 'd']);
 });

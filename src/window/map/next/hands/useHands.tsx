@@ -58,7 +58,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     });
   };
   const turn = () => nextTurn(mine.now!.project);
-  const drop = (m: Painted, held: Parameters<typeof dropped>[1]) => put(m, held.id, m.isles ? droppedFree(m, held, turn()) : dropped(m, held));
+  const drop = (m: Painted, held: Parameters<typeof dropped>[1]) => put(m, held.id, !m.isles ? dropped(m, held) : m.over ? intoTask(m, held.id, m.over, turn()) : droppedFree(m, held, turn()));
   const latest = useRef(drop);
   latest.current = drop;
   const onDrop = useCallback<NonNullable<WingsProps['onDrop']>>((m, held) => latest.current(m, held), []);

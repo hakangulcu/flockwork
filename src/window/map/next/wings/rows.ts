@@ -123,7 +123,7 @@ export function roofOf(m: Model, c: Chat): number {
 
 // Lays the map as it would stand at rest, and puts all back: what glides goes on gliding from where it is.
 export function asIfStill<T>(m: Model, look: () => T): T {
-  const all: object[] = [m, m.him, ...(m.isles ? [m.isles, ...m.isles.all, ...m.isles.all.map((t) => t.him)] : []), ...m.chats, ...m.jobs, ...m.agents, ...m.chats.flatMap((c) => c.parts), ...m.bunches, ...m.beyond, ...m.talks.values()];
+  const all: object[] = [m, m.him, ...(m.isles ? [m.isles, ...m.isles.all, ...m.isles.all.map((t) => t.him)] : []), ...m.chats, ...m.jobs, ...m.agents, ...m.chats.flatMap((c) => c.parts), ...m.bunches, ...m.beyond, ...m.talks.values(), ...m.related];
   const inner = m.chats.flatMap((c) => [c.ext, c.bow, c.lev, c.low]);
   const was = [...all, ...inner].map((o) => [o, { ...o }] as const);
   try {

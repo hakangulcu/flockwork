@@ -96,7 +96,7 @@ export function newTask(m: Model, ids: readonly Id[], id: Id, name: string, turn
   const mid = lead ? { id: lead.id, y: -y } : null;
   const isle: Isle = {
     id, name, other: false, him: { x: 0, y: 0, X: 0, Y: 0 }, at: null, by: { x: 0, y: 0, air: 0 }, turn, mid, loose: false, order: roots.map((c) => c.id),
-    kept: { name: false, mid: false, order: new Set() }, roots, older: [], laid: at ? { ...at, at: new Map([...at.at].map(([k, p]) => [k, { x: p.x, y: p.y - y }])), key: '', arranged: '' } : null,
+    kept: { name: false, mid: false, order: new Set() }, roots, older: [], seen: 1, laid: at ? { ...at, at: new Map([...at.at].map(([k, p]) => [k, { x: p.x, y: p.y - y }])), key: '', arranged: '' } : null,
   };
   const left = new Map<Isle, Chat[]>();
   for (const c of roots) left.set(isleOf(m, c)!, [...(left.get(isleOf(m, c)!) ?? []), c]);
