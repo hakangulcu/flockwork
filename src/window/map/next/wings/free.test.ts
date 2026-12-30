@@ -586,8 +586,9 @@ it('"Tidy up" ends as Fit does, with one task alone in that one, and taking it b
     sized(m, 2102, 1053);
     resized(m);
     frames(m);
+    zoomAt(m, 700, 400, 0.8);
+    const before = lookOf(m);
     if (alone) toTask(m, isle(m, alone));
-    else zoomAt(m, 700, 400, 0.8);
     frames(m);
     const [was, places, seen, arranged] = [lookOf(m), stood(m), seenNow(m), standOf(s.project, s.tasks)];
     tidy(s.project, true);
@@ -608,6 +609,9 @@ it('"Tidy up" ends as Fit does, with one task alone in that one, and taking it b
     goBack(m, seen);
     frames(m);
     expect([m.on?.id ?? null, lookOf(m), moved(m, places)]).toEqual([alone, was, []]);
+    if (alone) fromTask(m);
+    frames(m);
+    expect(lookOf(m)).toEqual(before);
   }
 });
 

@@ -918,7 +918,7 @@ export function allAnew(m: Model): void {
   if (!on || m.heard) return fitTo(m, 'all');
   layout(m);
   const t = m.isles?.all.find((q) => q.id === on.id);
-  on.back = { ...on.back, fits: true, window: '' };
+  m.on = { ...on, back: { ...on.back, fits: true, window: '' } }; // another one: ⌘Z goes back to what this one knows
   if (t) toTask(m, t);
 }
 // What is open belongs to another task than the one that is on: that one comes. Who stands beside the task as a small card is there already.
