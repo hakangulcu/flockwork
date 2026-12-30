@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { arrange, makeGroup, nextTurn, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import type { Project, Task, WindowCommandBody } from '../../shared/protocol';
-import { Desk, type Before } from './desk';
+import { Desk, Teller, type Before } from './desk';
 import type { Kept } from './layout';
 
 // An engine that keeps what it is told, or refuses it, once `answer` is called.
@@ -162,4 +162,23 @@ it('each step on the free map is taken back, also when the app placed something 
     await answer();
     expect(all()).toEqual(was);
   }
+});
+it('what the app placed is told again when the connection is back or the engine keeps something else, and not before', async () => {
+  const sent: string[] = [];
+  let answers = false;
+  let on = 'one';
+  const map = () => teller.tell(sent.length > 90 ? 'enough' : 'places', on); // as the map asks it again and again
+  const teller: Teller<string> = new Teller(async (what: string) => (sent.push(what), answers), () => map());
+  const looks = async () => { for (let i = 0; i < 20; i++) (map(), await Promise.resolve()); };
+  await looks();
+  expect(sent.length).toBe(1);
+  on = 'two'; // still refused
+  await looks();
+  expect(sent.length).toBe(2);
+  [on, answers] = ['three', true];
+  await looks();
+  expect(sent.length).toBe(3);
+  on = 'four'; // it has them
+  await looks();
+  expect(sent.length).toBe(3);
 });

@@ -2,6 +2,9 @@
 // it. Each frame asks this again: it says where each wants to be and moves him a step nearer. Nobody moves until room is needed.
 import { farRoom, pick } from './beyond';
 import { brief, calmWings, fewOf } from './calm';
+import { isMute } from './edge';
+import { glideOn, isOn, onIsle } from './focus';
+import { glideFree, holdFree, nameGround, rowOf, standFree } from './free';
 import { BEHIND } from '../../../../shared/says';
 import { HALVES, MIN, WINGS, ahead, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
@@ -38,7 +41,8 @@ function toldLines(m: Model, text: string, room: number, most: number): string[]
   return [...out.slice(0, -1), `${out.at(-1)!.replace(/\s*…$/, '')}…”`];
 }
 
-function cardOf(m: Model, c: Chat): Card {
+// mute: its buttons cannot stand there, so it says in words what it asks (edge.ts, isMute).
+function cardOf(m: Model, c: Chat, mute: boolean): Card {
   const Z = m.Z;
   const st = stateOf(m, c);
   const n = countOf(m, c.agents, c.past);
@@ -52,7 +56,7 @@ function cardOf(m: Model, c: Chat): Card {
   let ab = c.builds ? buildsIn(m, c, size, 500, room) : about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
   const close = brisk(m, c);
-  const askH = c.folded ? c.askF : c.askH;
+  const askH = mute ? 0 : c.folded ? c.askF : c.askH;
   const behind = c.now.asksTrust && c.asks === null && !m.offline ? `${BEHIND}.` : '';
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
   const key = `${room}|${most}|${Z}`;
@@ -62,7 +66,7 @@ function cardOf(m: Model, c: Chat): Card {
   }
   // What it does now changes often: it takes the lines that there are.
   const newest = () => (c.doing ? wrap(m, c.doing.text, size, 400, room, Math.max(1, c.room)) : lines(last));
-  let say = askH ? [] : behind ? whole(m, behind, room) : c.asks !== null ? wrap(m, c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : newest();
+  let say = askH ? [] : behind ? whole(m, behind, room) : c.asks !== null ? wrap(m, (mute && c.inShort) || c.asks, size, c.folded ? 400 : 500, room, c.folded ? 2 : 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : newest();
   c.room = Math.max(c.room, c.asks === null && !askH ? say.length : 0);
   // What nobody told him takes the lines of its last sentence, and two at least: but these only while nobody asks him, as nothing may move
   // then. Where it has none so, Home has it.
@@ -183,9 +187,9 @@ function sizes(m: Model): void {
     if (folds !== c.folded) [c.folded, c.kept] = [folds, 0];
   }
   for (const c of m.chats) {
-    const row = c.parent ? c.parent.kids : m.roots;
+    const row = rowOf(m, c);
     const next = row[row.indexOf(c) + 1];
-    ease(m, c, 'vis', 1, 5);
+    ease(m, c, 'vis', isOn(m, c) ? 1 : 0, m.isles ? 9 : 5);
     c.lone = m.chats.length === 1 && !c.big;
     c.listOn = c.done.length > 0 && !c.lone && m.unfolded === c.id && m.rowsOf === c.id && m.rows > 0 && !(next && talkOf(m, c, next));
     c.few = fewOf(m, c);
@@ -201,8 +205,11 @@ function sizes(m: Model): void {
     const high = c.listOn ? cameOf(m, c) : 0;
     ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
     ease(m, c, 'askedH', listHigh(m, c), 7);
-    c.t = cardOf(m, c);
-    if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.t.h + c.askMore);
+    c.t = cardOf(m, c, false);
+    c.tall = c.t.h;
+    if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.tall + c.askMore);
+    c.mute = isMute(m, c, c.t);
+    if (c.mute) c.t = cardOf(m, c, true); // its room stays, so nobody moves
     ease(m, c, 'h', c.t.h, 7);
     c.card = { up: Math.max(c.h!, c.kept) / 2, dn: Math.max(c.h!, c.kept) / 2 + c.listH! * c.open + c.askedH! };
     wings(m, c);
@@ -210,7 +217,8 @@ function sizes(m: Model): void {
     farRoom(m, c);
   }
 
-  for (const t of m.jobs) ease(m, t, 'vis', 1, 5);
+  glideOn(m);
+  for (const t of m.jobs) ease(m, t, 'vis', isOn(m, t.lead) ? 1 : 0, m.isles ? 9 : 5);
   talkRooms(m);
 }
 function glide(m: Model): void {
@@ -219,6 +227,7 @@ function glide(m: Model): void {
     ease(m, o, 'x', o.X, 7);
     ease(m, o, 'y', o.Y, 7);
   }
+  if (m.isles) glideFree(m);
   if (m.held) m.hand = new Set([m.held.id, ...m.held.all.map(([c]) => c.id)]);
   else if (m.hand.size && !m.chats.some((c) => m.hand.has(c.id) && Math.hypot(c.X - c.x, c.Y - c.y) > 0.5)) m.hand = new Set();
   frames(m);
@@ -234,6 +243,7 @@ function glide(m: Model): void {
 
 // While he holds something all others stand still; who comes meanwhile gets his place when he lets go.
 function hold(m: Model): void {
+  if (m.isles) holdFree(m);
   const { all, by } = m.held!;
   for (const [c, x, y] of all) {
     const [dx, dy] = [x + by.x - c.x, y + by.y - c.y];
@@ -248,6 +258,7 @@ function hold(m: Model): void {
   for (const t of m.jobs) if (Number.isNaN(t.x)) [t.X, t.Y, t.vis] = [t.lead.X, t.lead.Y, 0];
 }
 function place(m: Model): void {
+  if (m.isles) return standFree(m);
   const him = stand(m);
   if (him) [m.him.X, m.him.Y] = [him.x, him.y];
 }
@@ -390,19 +401,22 @@ export function foldedWords(m: Model, c: Chat): string[] {
 
 export function bounds(m: Model): [number, number, number, number] {
   let [x0, y0, x1, y1] = [m.him.x - 40, m.him.y - 40, m.him.x + 60, m.him.y + 40];
+  if (m.isles) for (const b of nameGround(m, onIsle(m))) [x0, y0, x1, y1] = [Math.min(x0, b[0]), Math.min(y0, b[1]), Math.max(x1, b[2]), Math.max(y1, b[3])];
   for (const c of m.chats) {
-    if (c.vis < 0.3) continue;
+    if (m.isles ? !isOn(m, c) : c.vis < 0.3) continue;
     x0 = Math.min(x0, c.x - c.ext.L);
     x1 = Math.max(x1, c.x + c.ext.R);
     y0 = Math.min(y0, c.y - c.U);
     y1 = Math.max(y1, c.y + c.D);
   }
   for (const t of m.jobs) {
-    if (t.vis < 0.3) continue;
+    if (m.isles ? !isOn(m, t.lead) : t.vis < 0.3) continue;
     const b = groundOf(m, t);
     [x0, y0, x1, y1] = [Math.min(x0, b[0]), Math.min(y0, b[1]), Math.max(x1, b[2]), Math.max(y1, b[3])];
   }
   for (const g of m.bunches) y0 = Math.min(y0, g.frame.y);
+  if (m.isles) for (const c of m.roots) if (c.order && !c.away && isOn(m, c)) y0 = Math.min(y0, c.y - 90 * m.Z);
+  if (m.isles) y1 += 56 / Math.max(0.3, m.isles.scale); // clear of the band at the lower edge: with Fit and by hand the same look shows the same
   return [x0, y0, x1, y1];
 }
 

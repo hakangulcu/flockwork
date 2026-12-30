@@ -56,9 +56,9 @@ export class Desk {
     return this.do(on, { type: 'tidy_map', projectId: on.project.id, ...(free ? { free } : {}) }, (p) => tidy(p, free), { kept, view });
   }
   // Where the app itself put something on the free map (FreeAct.first). It is no act of his, so there is nothing to take back.
-  first(on: Shown, free: FreeAct, kept: Kept): Promise<boolean> {
+  first(on: Shown, free: FreeAct, kept: Kept, said?: string): Promise<boolean> {
     const what: Arrange = { free: { ...free, first: true } };
-    return this.send(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { projectId: on.project.id, kept }, () => {});
+    return this.send(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { projectId: on.project.id, kept }, () => {}, said);
   }
   rename(on: Shown, groupId: Id, name: string, kept: Kept): Promise<boolean> {
     return this.do(on, { type: 'rename_group', projectId: on.project.id, groupId, name }, (p) => renameGroup(p, groupId, name), { kept });
@@ -137,5 +137,23 @@ export class Desk {
       this.changed();
     }
     return ok;
+  }
+}
+
+// What the app itself placed is told to the engine once. When it refused that, or the way there broke, it is told again as soon as `on` is
+// another one, the connection and what the engine keeps, and never before: so nothing is sent again and again.
+export class Teller<T> {
+  private told = '';
+  private refused: string | null = null;
+  constructor(private send: (what: T) => Promise<boolean>, private failed: () => void) {}
+  tell(what: T, on: string): void {
+    const text = JSON.stringify(what);
+    if (text === this.told || on === this.refused) return;
+    this.told = text;
+    void this.send(what).then((ok) => {
+      if (ok) return;
+      [this.told, this.refused] = ['', on];
+      this.failed();
+    });
   }
 }

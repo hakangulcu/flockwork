@@ -3,11 +3,15 @@
 import type { Spot } from '../../arrange';
 import { anew, byHand, forHim } from '../wings/camera';
 import { edgeOf, isCut, low, rests, roof } from '../wings/edge';
+import { isOn, onIsle } from '../wings/focus';
+import { isleBy } from '../wings/free';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
 import { hasName } from '../wings/steps';
 import { askers } from '../wings/world';
 import { lift } from './places';
+
+export { release } from './places';
 
 const NEAR = 48; // px from the edge of the window
 const EDGE = 24; // px that what has to be whole stands inside the edge
@@ -18,23 +22,21 @@ const FASTEST = 900; // px a second, at the edge itself and outside it
 // So far away that no card has its name it is always the map that he moves.
 export function grab(m: Model, id: string): void {
   const c = m.byId.get(id);
-  const held = c?.is === 'chat' && !hasName(m, c.h!) ? null : lift(m, id);
+  const name = isleBy(m, id);
+  const isAway = c?.is === 'chat' ? !isOn(m, c) : !!name && (onIsle(m) ?? name) !== name; // a small card stands for it, or for its task
+  const held = isAway || (c?.is === 'chat' && !hasName(m, c.h!)) ? null : lift(m, id);
   if (!held) return;
   const rest = rests(m);
   byHand(m);
   m.held = { ...held, rest }; // until he moves the map (byHand)
-}
-export function release(m: Model): void {
-  const rest = m.held?.rest;
-  m.held = null;
-  if (rest) m.chosen = true;
 }
 
 // at: the pointer, in px of the window; wide: as much of it as nothing covers. Says true while the map goes along. It ends when the
 // outermost of the other cards stands NEAR inside that edge: farther out there is nothing to carry it to.
 export function along(m: Model, at: Spot, wide: number): boolean {
   if (!m.held) return false;
-  const others = m.chats.filter((c) => !m.held!.all.some(([h]) => h === c));
+  const others = m.chats.filter((c) => isOn(m, c) && !m.held!.all.some(([h]) => h === c));
+  if (!others.length) return false;
   const go = (v: number, size: number, way: number, lo: number, hi: number) => {
     const into = (d: number) => Math.min(1, Math.max(0, 1 - d / NEAR));
     const by = FASTEST * (into(v) - into(size - v)) * m.dt;
@@ -60,11 +62,12 @@ function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: nu
 export function whole(m: Model, id: string, wide: number): void {
   const c = m.byId.get(id);
   if (c?.is !== 'chat' || m.all) return;
+  const high = (q: Chat) => (q.mute ? q.tall : q.h!);
   const box = (...all: Chat[]) => {
-    const [xs, y0, y1] = [all.map((q) => q.X), all.map((q) => q.Y - q.h! / 2), all.map((q) => q.Y + q.h! / 2)];
+    const [xs, y0, y1] = [all.map((q) => q.X), all.map((q) => q.Y - high(q) / 2), all.map((q) => q.Y + high(q) / 2)];
     return [(Math.min(...xs) - half(m)) * m.k + m.tx, Math.min(...y0) * m.k + m.ty, (Math.max(...xs) + half(m)) * m.k + m.tx, Math.max(...y1) * m.k + m.ty] as const;
   };
-  const first = askers(m).find((q) => edgeOf(m, { ...q, x: q.X, y: q.Y }) === null); // where they come to stand
+  const first = askers(m).find((q) => isOn(m, q) && edgeOf(m, { ...q, x: q.X, y: q.Y }) === null); // where they come to stand
   const both = first && first !== c ? box(c, first) : null;
   const fits = both && both[2] - both[0] <= wide - 2 * EDGE && both[3] - both[1] <= low(m) - TOOLS - roof(m, both[0]) - 2 * EDGE;
   const by = into(m, ...(fits ? both : box(c)), wide);
@@ -79,7 +82,7 @@ export function stay(m: Model, wide: number): void {
   forHim(m);
   const [x, y] = [(wide / 2 - m.tx) / m.k, (m.VH / 2 - m.ty) / m.k];
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);
-  const [c] = [...m.chats].sort((a, b) => far(a) - far(b));
+  const [c] = m.chats.filter((q) => isOn(m, q)).sort((a, b) => far(a) - far(b));
   m.stays = c ? { id: c.id, x: c.x * m.k + m.tx, y: c.y * m.k + m.ty, more: null, wide, look: [m.k, m.tx, m.ty] } : null;
 }
 // All agents with their names, or only those with news. The size stays: a map that is cut stays cut, and on another one the chat in the

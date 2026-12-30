@@ -3,6 +3,7 @@
 import { pairKey, type MapState, type Talk as Spoken } from '../../../../shared/map-data';
 import { nameIn } from '../../../../shared/says';
 import type { Id } from '../../../../shared/protocol';
+import { rowOf } from './free';
 import { MIN, one, talkOf, type Chat, type Far, type Model } from './model';
 import { half } from './paths';
 import { wrap } from './text';
@@ -36,7 +37,7 @@ export function pick(m: Model): void {
   const free = (c: Chat): boolean[] => {
     let s = sides.get(c.id);
     if (!s) {
-      const row = c.parent ? c.parent.kids : m.roots;
+      const row = rowOf(m, c);
       const [up, down] = [row[row.indexOf(c) - 1], row[row.indexOf(c) + 1]];
       const under = m.chats.length === 1 || c.listOn || (down && talkOf(m, c, down));
       sides.set(c.id, (s = [...(under ? [] : [true]), ...(up && talkOf(m, up, c) ? [] : [false])]));

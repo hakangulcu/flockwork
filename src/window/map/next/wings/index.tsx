@@ -11,20 +11,24 @@ import { isValidElement, memo, useCallback, useContext, useEffect, useImperative
 import { flushSync } from 'react-dom';
 import { events, type MapState } from '../../../../shared/map-data';
 import { isStray, type PressAt } from '../../../allowGuard';
-import type { Id, TranscriptEvent } from '../../../../shared/protocol';
+import type { FreeAct, Id, TranscriptEvent } from '../../../../shared/protocol';
 import { IconButton } from '../../../components/parts';
 import { literal } from '../../../literal';
 import type { Thing } from '../../../side/thing';
 import { Behind } from '../../../small/now';
+import { read, write } from '../../../state/sizes';
 import { isLate, isLong, useInFront, useLooks, type Looked } from '../../../state/looks';
 import { BUNCH, PAIR, carry, type Arranged, type Held } from '../hands/places';
 import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, byWheel, endOf, fit, fitTo, forHim, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, unlight, unreveal, zoomAt, zoomTo } from './camera';
+import { bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goTo, hasButtons, light, look, pan, resized, settle, show, slideAgain, slideTo, tick, toTask, unlight, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
-import { canAnswer, closes, sameWay, isClear, isCut, isLoose, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
+import { canAnswer, closes, sameWay, isClear, isCut, isLoose, isUnderHand, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
+import { TaskTabs } from './TaskTabs';
+import { TABS, isThereToPress, onIsle, isSmall, tabsOf } from './focus';
+import { isShown, isleBy, isleOfOlder, remembered, toTell, type Recalled } from './free';
 import { layout, sized } from './layout';
 import type { OnMap } from '../../../heard';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Fits, type Model, type Told } from './model';
@@ -47,7 +51,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
-  counts?: { asks: readonly { id: string }[]; ended?: readonly { id: string }[]; tasks?: readonly unknown[]; chats: number; agents: number; reads: boolean }; // who asks him and who is at work, as all pages count it; else the map counts
+  counts?: { asks: readonly { id: string }[]; ended?: readonly { id: string }[]; tasks?: readonly unknown[]; left?: readonly Id[]; chats: number; agents: number; reads: boolean }; // who asks him and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it has a frame, and nothing steps back for it
   sideWidth?: number; // px at the right that the side covers
@@ -64,6 +68,8 @@ export interface WingsProps {
   arranged?: Arranged; // where he put chats, and his groups
   onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
   onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
+  onPlaced?(act: FreeAct): void; // the free map found a place for what had none (free.ts): it is told once
+  sorts?: ReactNode; // under his name, and on the free map under that of the chats in no task: one button
   tools?: ReactNode; // more words among the tools at the foot
   more?: ReactNode; // more words under the head
   under?: ReactNode; // a line of its own below these
@@ -81,10 +87,12 @@ export interface WingsHandle {
   point(id: Id | null): void; // while an answer is lit: the way to this chat stands out
   model(): Model;
   draw(): void; // something in the model is another one now
+  back(): boolean; // from one task alone to all of them, as he saw them before; false: there was none
 }
 
 const BEAT = 15_000; // ages go on by themselves
-const placesOf = (m: Model): string => JSON.stringify([...m.places]);
+const placesOf = (m: Model): string => JSON.stringify([[...m.places], m.isles?.key]);
+const ROOM = 'map:free:'; // so the window remembers who made room for whom, by project
 
 // Another project is another map, and so is the same one when it opens anew: nothing of the old one is left in it. Within half an
 // hour a project comes back in the order in which he left it.
@@ -136,6 +144,8 @@ function thingOf(m: Model, id: string): Thing | null {
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id.startsWith('you|')) return { kind: 'chat', id: id.slice(4) }; // the line of his order
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
+  const isle = isleOfOlder(m, id);
+  if (isle) return { kind: 'older', chatIds: isle.older };
   const tells = id.startsWith(TOLD) ? m.byId.get(id.slice(TOLD.length)) : undefined;
   if (tells) return tells.is === 'chat' && tells.told ? { kind: 'told', chatId: tells.id, look: tells.told.look } : null;
   const c = m.byId.get(id.replace(/^done:/, ''));
@@ -158,7 +168,7 @@ function highOf(m: Model, box: HTMLElement): [high: number, more: number] {
 const pressOf = (e: { clientX: number; clientY: number; timeStamp: number }) => ({ x: e.clientX, y: e.clientY, at: e.timeStamp });
 const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 'true') !== c.folded; // it folds, or opens: what stands there now goes with the next render
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, sorts, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -167,7 +177,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const reach = useRef<HTMLDivElement>(null);
   const model = useRef<Model>(null);
   const colours = useRef<Palette>(null);
-  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, along: (): boolean => false });
+  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, faults: 0, along: (): boolean => false });
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
@@ -177,9 +187,13 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [away, setAway] = useState(false); // from so far that no names of agents stand there
   const size = useRef<HTMLButtonElement>(null); // written in each frame of a zoom: nothing else of the page changes for it
   const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
+  const [tab, setTab] = useState<{ on: Id | null; over: Id | null }>({ on: null, over: null }); // which task stands there alone, and over which he holds a card
   const [edges, setEdges] = useState<Outside[]>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
+  const sorter = useRef<HTMLDivElement>(null);
+  const placed = useRef({ onPlaced, kept: '', next: 0 }); // next: when it is looked at again, as with chats at work the map seldom rests
+  placed.current.onPlaced = onPlaced;
   const covered = useRef(0);
   covered.current = sideWidth;
   const isBehind = useContext(Behind); // the small window: nothing is drawn that nobody sees
@@ -191,7 +205,18 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   /* ---------- the picture ---------- */
 
-  const step = useCallback((now: number) => {
+  // The free map stands: what the app itself placed is told once, and who makes room for whom stays in this window.
+  const keepPlaces = (m: Model) => {
+    if (!m.isles || opens(m)) return;
+    const { current: p } = placed;
+    p.next = m.clock + 500;
+    const act = p.onPlaced && !m.offline ? toTell(m) : null;
+    if (act) p.onPlaced!(act); // it is told as often as it is so: useHands.tsx sends it once
+    const kept = JSON.stringify(remembered(m));
+    if (kept !== p.kept) write(ROOM + project, JSON.parse(kept));
+    p.kept = kept;
+  };
+  const draws = useCallback((now: number) => {
     const [m, r, el] = [model.current!, run.current, canvas.current];
     r.frame = 0;
     root.current?.removeAttribute('data-opens');
@@ -232,27 +257,37 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [high, more] = highOf(m, box);
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
       const inHand = m.hand.has(id);
-      const under = !inHand && m.hand.size > 0 && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
-      const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim-heard') : c.vis) * (c.steps.all?.a ?? 0) * c.inside; // what he holds lies over it
+      const seen = isUnderHand(m, c) ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim-heard') : c.vis) * (c.steps.all?.a ?? 0) * c.inside; // what he holds lies over it
       const other = isOther(c, box);
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
       const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * m.k, covered.current);
       close(box, id, shut);
-      box.style.opacity = String(seen);
+      box.style.opacity = String(m.isles ? Math.min(seen, c.vis) : seen); // it fades with its card when another task is on
       // Its words go where a band begins, as those of the canvas; at the sides they stay while he moves the map.
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];
       const cut = !!c.shut || !!c.begins || (isLoose(m) && !isClear(m, x0, by, x1, by + high * m.k, 0));
       // It comes into sight once its card has grown round it: before, it would lie over the next one.
+      if (c.mute) delete box.dataset.stood;
       const waits = !box.dataset.stood && (!c[c.folded ? 'askF' : 'askH'] || (c.h! < c.t!.h && by + high * m.k > (c.y + c.h! / 2) * m.k + m.ty));
       if (!waits) box.dataset.stood = 'true';
-      box.style.visibility = seen < 0.02 || other || cut || waits ? 'hidden' : '';
+      box.style.visibility = seen < 0.02 || other || cut || waits || c.mute || (m.isles && c.vis < 0.02) ? 'hidden' : '';
       if (!other) hasButtons(m, c, high, more);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
     if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
+    const isle = m.naming && m.isles?.all.find((t) => t.id === m.naming!.id);
+    if (isle) m.naming!.el.style.transform = `translate(${(isle.him.x + one(m, 'him-r')) * m.k + m.tx - m.naming!.el.offsetWidth}px,${isle.him.y * m.k + m.ty - 17}px)`;
+    const other = m.isles ? m.isles.all.find((t) => t.other)! : m;
+    if (sorter.current) {
+      sorter.current.style.transform = `translate(${other.him.x * m.k + m.tx}px,${(other.him.y + 60) * m.k + m.ty}px)`;
+      const its = m.isles?.all.at(-1);
+      sorter.current.style.visibility = its && (!isShown(its) || (onIsle(m) ?? its) !== its) ? 'hidden' : '';
+    }
     m.alive = true;
     setFree(isLoose(m));
+    const [on, over] = [onIsle(m)?.id ?? null, m.held?.over ?? null];
+    setTab((was) => (was.on === on && was.over === over ? was : { on, over }));
     setNames(canName(m));
     setEnd(endOf(m));
     setAway(m.near < 0.5);
@@ -268,8 +303,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     const rests = !goes && !m.moving && m.still >= 11;
     const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
-    if (!rests) wake();
+    if (!rests || (m.isles && m.opened !== null && opens(m))) wake();
     else r.last = 0;
+    if (m.isles && (rests || m.clock > placed.current.next)) keepPlaces(m);
     if (!rests && !comes) return;
     if (comes) awaited.current = null;
     // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
@@ -281,6 +317,22 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     });
     setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A fault in one frame leaves half a picture, or none. Then he holds nothing any more, the canvas is begun anew, and it is drawn again:
+  // some times at once, and after that each time the map is woken.
+  const step = useCallback((now: number) => {
+    const [m, r, el] = [model.current!, run.current, canvas.current];
+    try {
+      draws(now);
+      r.faults = 0;
+    } catch (e) {
+      console.error('The map could not be drawn', e);
+      release(m);
+      m.hov = null;
+      if (el) el.width = 0;
+      [r.dragged, r.last] = [false, 0];
+      if (r.faults++ < 3) wake();
+    }
+  }, [draws]); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {
     if (!run.current.frame) run.current.frame = requestAnimationFrame(step);
   }, [step]);
@@ -309,6 +361,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     };
     if (!model.current) {
       const m = (model.current = newModel(valuesOf((n) => css.getPropertyValue(n)), measure, Date.now()));
+      m.recalled = read(ROOM + project) as Recalled | null;
       const was = maps.get(project);
       if (was && !isLong(was.looked)) asLeft(m, was.m);
       maps.set(project, { m, looked });
@@ -360,11 +413,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   if (!sameHere(seen.current, { app, transcripts, project })) seen.current = { app, transcripts, project };
   const here = seen.current;
   const before = useRef<MapState | null>(null);
+  const [left, reads] = [JSON.stringify(counts?.left ?? []), !!counts?.reads];
   const take = useCallback(() => {
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { ...here, offline, keeps, guests: heard?.keeps, arranged, signs, saw }, now);
+    sync(m, { ...here, offline, keeps, guests: heard?.keeps, arranged, signs, saw, counts: { left: JSON.parse(left) as Id[], reads } }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = m.heard ? litBy(m, m.heard) : null;
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
@@ -372,7 +426,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (m.VW && (!were !== !m.chats.length || (m.auto && opens(m)))) settle(m);
     drawAgain();
     wake();
-  }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, wake]);
+  }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, left, reads, wake]);
   useLayoutEffect(take, [take]);
   // It opens anew only when something would stand elsewhere then: else zoom and place stay too.
   const anew = () => {
@@ -453,14 +507,17 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const m = model.current!;
     const some = m.byId.get(id.replace(/:all$/, ''));
     if (some?.is === 'chat' && some.asked) return (toggle(m, id), wake());
+    const isle = isleBy(m, id);
+    if (isle) return (toTask(m, isle), wake());
     const g = m.bunches.find((b) => BUNCH + b.id === id);
     if (g) {
       const at = root.current!.getBoundingClientRect();
       const from = document.activeElement as HTMLElement | null;
-      return call.current.onGroup?.(g.id, { x: at.left + Math.min(...g.chats.map((c) => c.x - half(m))) * m.k + m.tx, y: at.top + (g.frame.y + 30) * m.k + m.ty }, from?.dataset.reach === id ? from : null);
+      const [x, y] = [Math.min(...g.chats.map((c) => c.x - half(m))), g.frame.y + 30];
+      return call.current.onGroup?.(g.id, { x: at.left + x * m.k + m.tx, y: at.top + y * m.k + m.ty }, from?.dataset.reach === id ? from : null);
     }
     const t = thingOf(m, id);
-    if (t) call.current.onOpen(t);
+    if (t) (bring(m, id), call.current.onOpen(t));
   }, [wake]);
   const menuAt = useCallback((id: string, x: number, y: number, from: HTMLElement | null) => {
     if (id.startsWith(BUNCH)) return call.current.onGroup?.(id.slice(BUNCH.length), { x, y }, from);
@@ -492,6 +549,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   useLayoutEffect(() => {
     const m = model.current!;
     const at = sel && (m.within.get(sel) ?? (m.byId.has(sel) ? sel : (trackWith(m, sel)?.id ?? sel))); // of one short question: the card of all of them; of an agent that does a job: that job
+    if (at && at !== m.sel) bring(m, at);
     [m.sel, m.stands] = [at, stands];
     // Who was pressed unfolds; the one before folds up.
     const o1 = at ? m.byId.get(at) : undefined;
@@ -559,7 +617,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     run.current.along = () => {
       if (!drag || !m.held || !el.clientWidth) return false; // or another page is in front
       const [x, y] = spot({ clientX: drag.x, clientY: drag.y });
-      if (!along(m, { x, y }, m.VW - covered.current)) return false;
+      if (m.isles && y < TABS) return false; // there are the tabs: he brings it to one of them
+      if (!along(m, { x, y: m.isles && y < m.VH / 2 ? y - TABS : y }, m.VW - covered.current)) return false;
       hand();
       return true;
     };
@@ -617,6 +676,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (drag.holds && !m.held) return; // it was removed while he held it: the map stays where it is
       run.current.dragged = true;
       el.style.cursor = 'grabbing';
+      const c = m.held && m.byId.get(m.held.id);
+      const over = (m.isles && c?.is === 'chat' && !c.parent && m.joins.has(c.id) && document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest<HTMLElement>('[data-tab]')?.dataset.tab).find(Boolean)) || undefined;
+      if (m.held) m.held.over = over;
       if (m.held) hand();
       else pan(m, dx, dy);
       wake();
@@ -644,7 +706,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       el.style.cursor = '';
       if (m.held) {
         const { held } = m;
-        if (was) {
+        if (was && (held.over || !m.isles || spot(e)[1] >= TABS)) { // the row of tabs is no ground: beside a tab it goes back
           m.dropped = { id: held.id, places: placesOf(m), until: m.clock + 250 };
           call.current.onDrop?.(m, held);
         }
@@ -731,13 +793,18 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       point: (id: Id | null) => act((m) => (m.points = id)),
       model: () => model.current!,
       draw: wake,
+      back: () => {
+        const did = fromTask(model.current!);
+        if (did) wake();
+        return did;
+      },
       names: () => {
         act((m) => moreNames(m, m.VW - covered.current));
         drawAgain();
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id) ?? trackAt(m, id);
-        if (o) show(m, id, covered.current);
+        if (o) (bring(m, id), show(m, id, covered.current));
       }),
     };
   }, [wake]);
@@ -747,6 +814,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   const m = model.current;
   // With a chat open at the side the sentence keeps 24 px to it (values.css: it begins at 32, 600 20px).
+  const tabs = m ? tabsOf(m) : [];
+  const isThere = m && tab.on ? ({ id }: Reached) => isThereToPress(m, id) || isSmall(m, id) || !!isleBy(m, id) : () => true; // the keyboard finds nobody who is hidden
   const say = m ? topOf(m, counts, (s) => !sideWidth || 32 + m.measure(s, font(20, 600)) + 24 <= m.VW - sideWidth) : null;
   const isNarrow = !!m && sideWidth > 0 && m.VW - sideWidth >= 100 && m.VW - sideWidth < 400;
   const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No chat asks you"
@@ -761,12 +830,27 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   return (
     <div ref={root} className="wings" data-free={free || undefined} style={{ '--covered': `${!m || m.VW - sideWidth < 100 ? 0 : sideWidth}px` } as CSSProperties}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
-      <Reach ref={reach} bodies={bodies} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
+      <Reach ref={reach} bodies={bodies.filter(isThere)} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (
         <Ask key={c.id} id={c.id} folded={c.folded} all={askers.current} wake={wake} show={tools.show}>
           {x}
         </Ask>
       ))}
+      {tabs.length > 0 && (
+        <TaskTabs
+          tabs={tabs}
+          on={tab.on}
+          over={tab.over}
+          room={m!.VW - (m!.VW - sideWidth < 100 ? 0 : sideWidth)}
+          onPick={(id) => {
+            const t = m!.isles?.all.find((q) => q.id === id);
+            if (t) toTask(m!, t);
+            else fromTask(m!);
+            wake();
+          }}
+        />
+      )}
+      {sorts && <div ref={sorter} className="wings-sorts">{sorts}</div>}
       <div className="wings-band" data-at="top" />
       <div className="wings-band" data-at="foot" />
       <div ref={top} className="wings-top" role="status" data-covers>

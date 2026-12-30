@@ -1072,6 +1072,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           leaveFull(); // back to the map, the same chat still selected, to the trail or to the search
         }
         else if (showsSwitches) leaveSwitches();
+        else if (NEXT && page === 'map' && nextMap.current?.back()) e.preventDefault(); // from one task alone to all of the map
         else if (shuts === 'home') go(cameFrom!); // Home, or all projects
         else if (shuts === 'place') shutAll();
         return;

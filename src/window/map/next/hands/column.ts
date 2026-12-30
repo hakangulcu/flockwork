@@ -34,7 +34,7 @@ export interface Plan {
   groups: readonly Bunched[];
   head: number; // for the name of a group
   gap: number; // px between two
-  you: { left: number; card: number; r: number; foot?: number }; // he himself: how far before the ground and before the cards of his column, how large, and what the words below him take
+  you: { left: number; card: number; r: number; foot?: number; still?: number }; // he himself: how far before the ground and before the cards of his column, how large, and what the words below him take. still: a name stands there instead, so many px long, and it is the zero of all places here
   talks: ReadonlyMap<string, number>; // px that two need below each other for what they say, by a|b
 }
 
@@ -294,6 +294,7 @@ function clear(own: readonly Box[], above: boolean, him: Box, there: readonly Bo
 // goes or grows: only a wing that needs the room moves him to the left, and he does not come back. When the map opens nobody has
 // seen him yet: then he gives way to what is placed, and takes the free height that is nearest to the middle.
 function himIn(p: Plan, own: readonly Node[], stacks: readonly Stack[], was: Laid | null): Spot {
+  if (p.you.still !== undefined) return { x: 0, y: 0 };
   const x = Math.min(Math.min(...own.map((q) => q.x - q.u.left)) - p.you.left, Math.min(...own.map((q) => q.x - p.half)) - p.you.card);
   const y = own.length ? (own[0]!.y + own.at(-1)!.y) / 2 : 0;
   if (!stacks.length) return { x, y };
@@ -305,7 +306,13 @@ function himIn(p: Plan, own: readonly Node[], stacks: readonly Stack[], was: Lai
   const free = [y, ...taken.flat()].filter((h) => !taken.some(([top, end]) => top < h - 0.01 && h < end - 0.01));
   return { x, y: free.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a)) };
 }
-const boxOf = (p: Plan, { x, y }: Spot): Box => [x - p.you.r, y - p.you.r, x + p.you.r, y + p.you.r + (p.you.foot ?? 0)];
+// Where his column begins. A name that stands still has it behind it, as far as he himself would stand before it.
+function startOf(p: Plan): number {
+  if (p.you.still === undefined) return 0;
+  const its = p.roots.filter((u) => !p.places.has(u.id)).map((u) => u.left);
+  return Math.max(p.you.left, p.you.card + p.half - Math.min(...(its.length ? its : [p.half])));
+}
+const boxOf = (p: Plan, { x, y }: Spot): Box => [x - Math.max(p.you.r, p.you.still ?? 0), y - p.you.r, x + p.you.r, y + p.you.r + (p.you.foot ?? 0)];
 
 // Moves the free ones out of the way of what stands. They keep their order, and go only as far as they are touched.
 // every: all of the column, also whom he placed; holds: who stands in the middle of each. of: the place of the one that leads them, if
@@ -518,7 +525,8 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
   const units = unitsOf(p);
   const his = hisOf(p.places, p.groups);
   const column = (groups: readonly Bunched[], lead: Id | '', x: number, at?: { id: Id; y: number }) => pack({ p, units, rows: rowsOf(p.roots, p.mid?.id ?? null, his, groups), packed: new Set() }, lead, x, at);
-  const own = column([], '', 0, p.mid ?? undefined).filter((q) => !q.lead); // as if he had moved nothing
+  const start = startOf(p);
+  const own = column([], '', start, p.mid ?? undefined).filter((q) => !q.lead); // as if he had moved nothing
   const heights = new Map(own.map((q) => [q.id, q.y]));
   const at = new Map<Id, Spot>();
   const out: Out = { sides: new Map(), past: new Map(), lowered, more: null, tight: false };
@@ -603,7 +611,7 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
   // The app's own.
   const free = new Set<Id>();
   if (p.roots.length) {
-    const [every, nodes] = ownPlaces('', 0, 0, p.mid ?? undefined);
+    const [every, nodes] = ownPlaces('', start, 0, p.mid ?? undefined);
     yieldTo(p, every, nodes, things, holds, '', gone, out, was, '', (k, known) => (!known && was?.free.has(k) ? was.at.get(k)!.y : undefined), first);
     for (const q of nodes) at.set(q.id, { x: q.x, y: q.y }), free.add(q.id);
   }

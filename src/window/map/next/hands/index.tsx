@@ -32,7 +32,7 @@ import { PAIR, isPair } from './places';
 import { useHands } from './useHands';
 import './hands.css';
 
-export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'told' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'tools' | 'more' | 'under' | 'children'> & {
+export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'told' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'onPlaced' | 'tools' | 'more' | 'under' | 'children'> & {
   ref?: Ref<MapHandle>;
   acts: OverActs & TaskActs;
   offers: Offers;
@@ -102,7 +102,7 @@ export function MapNext({ ref, acts, offers, run, onTrust, conn, since, shows, o
   // The map that stands there when it is asked: it can be another one of the same project.
   useImperativeHandle(ref, () => {
     const now = () => wings.current!;
-    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), undo: () => undo.current() };
+    return { fit: (way) => now().fit(way), zoom: (by) => now().zoom(by), show: (id) => now().show(id), stay: () => now().stay(), focus: (what) => now().focus(what), point: (id) => now().point(id), model: () => now().model(), draw: () => now().draw(), back: () => !!wings.current?.back(), undo: () => undo.current() };
   }, []);
   const openTrail = useOpenTrail();
   const [menu, setMenu] = useState<At | null>(null);

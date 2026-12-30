@@ -48,6 +48,9 @@ export const asksOnScreen = (c: Chat): boolean => awaitsAnswer(c) || !!c.asksTru
 // A command of a chat asked a model one thing (map/next/wings/questions.ts): that is a question, and no chat of his.
 export const isShort = (c: Pick<Chat, 'found' | 'parentId'>): boolean => c.found === 'command' && !!c.parentId;
 
+// waits: it stands still for him.
+export const countsAtWork = (c: Chat, waits: boolean): boolean => !isShort(c) && isWorking(c) && !isSilent(c) && !waits;
+
 // A command of another chat started it, in a terminal too, and he never wrote to it since: its first order was no word of his.
 export const ranForAnother = (c: Chat): boolean => c.found === 'command' || (!!c.found && !!c.parentId && !c.words?.hisAt);
 
@@ -87,7 +90,7 @@ export function countOf(model: Model, project?: Id): Counts {
       .flatMap((c) => [waitsForHim(model, c) ? null : questionOf(model, c)].flatMap((q) => (q ? [{ c, at: q.at }] : [])))
       .sort((a, b) => b.at.localeCompare(a.at) || a.c.id.localeCompare(b.c.id))
       .map((x) => x.c),
-    chats: live.filter((c) => !isShort(c) && isWorking(c) && !isSilent(c) && !waitsForHim(model, c)).length,
+    chats: live.filter((c) => countsAtWork(c, waitsForHim(model, c))).length,
     agents: live.reduce((n, c) => n + (c.agents ?? []).filter((a) => a.state === 'working').length, 0),
     left: live.filter((c) => leftOut(model).has(c.id)).map((c) => c.id),
     reads: !!model.app.readsOpenChats,

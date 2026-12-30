@@ -4,6 +4,8 @@
 // words of all other talks take a free place beside their line (beside.ts) in a fixed order. A place is looked for only when all
 // stands still and something changed, never because he moves or zooms the map, and is kept while it is free. paint.ts draws it.
 import { ground } from '../hands/places';
+import { crossesTasks, talkIsOn } from './focus';
+import { asIsle, isleOf, nameGround } from './free';
 import { KEPT, along, boxAt, fromEdge, isAlone, lineOf, longOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size, type Spot } from './beside';
 import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
@@ -140,13 +142,14 @@ function talkLines(m: Model): TalkLine[] {
   }
   const out: TalkLine[] = [];
   for (const t of m.talks.values()) {
+    if (!talkIsOn(m, t)) continue;
     const last = latest(t);
     const shown = onItsWay(m, t) ? (t.list.at(-2) ?? last) : last;
     const [a, b] = shown ? [shown.from, shown.to] : [t.a, t.b];
     const [lead, hot] = [leadOf(t), isOn(t.key)];
     const all = talkCurves(m, a, b);
     // Among many chats an old talk between two that stand apart shows when one points at it, or at one of the two.
-    const passing = many && !t.now && !lead && !inLine(m, a, b) && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
+    const passing = !crossesTasks(m, t) && many && !t.now && !lead && !inLine(m, a, b) && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
     if (passing && !hot && ![t.a.id, t.b.id].some(isOn)) continue;
     const shares = lead && newest.get(lead)! > t.last && all.length > 1 && !(t.a === lead ? t.b : t.a).away;
     out.push({ t, way: shares ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all, from: shown ? a : null, hot, lead, passing });
@@ -173,8 +176,9 @@ interface Thing {
 }
 function thingsOf(m: Model): Thing[] {
   const [H, Z] = [half(m), m.Z];
-  const out: Thing[] = [{ id: 'you', box: [hisX(m) - 64, hisY(m) - 40, hisX(m) + 64, hisY(m) + 62] }];
+  const out: Thing[] = m.isles ? nameGround(m).map((b) => ({ id: 'you', box: [...b] as Box })) : [{ id: 'you', box: [hisX(m) - 64, hisY(m) - 40, hisX(m) + 64, hisY(m) + 62] }];
   for (const c of m.chats) {
+    if (m.isles && c.vis < 0.3) continue;
     const put = (x0: number, y0: number, x1: number, y1: number) => out.push({ id: c.id, box: [c.x + x0, c.y + y0, c.x + x1, c.y + y1] });
     for (const b of ground(m, c)) put(...b);
     if (c.open > 0.02 && c.agents.length)
@@ -316,10 +320,10 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
   }
   for (const c of m.roots) {
     const order = orderOf(m, c);
-    if (!order || !c.his || c.vis < 0.05) continue;
+    if (!order || !c.his || c.vis < 0.05 || (isleOf(m, c)?.seen ?? 1) < 0.05) continue;
     const id = `you|${c.id}`;
     const lines = kept(id, [order.at, order.text, Z, m.KF].join('|'), () => formsOf(m, order.text, 400, `You, ${when(m, order.at)}`, true, 'ink', ''));
-    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => beforeCard(m, c, order) });
+    out.push({ id, rank: 0, at: order.at, who: [c], of: 'you', beside: [c], passing: false, line: ownPart(m, c), forms: lines, own: () => asIsle(m, c, () => [...beforeCard(m, c, order)]) });
   }
   return out.filter((o) => !m.heard || isOnWay(m, o.of === 'you' ? o.id : o.of)).sort((p, q) => q.rank - p.rank || q.at - p.at);
 
@@ -461,6 +465,7 @@ function numbers(m: Model): { cards: number[]; wings: number[]; lines: number[] 
     wings.push(c.ext.L, c.ext.R, c.bow.L, c.bow.R, c.wing.up, c.wing.dn);
   }
   for (const t of m.jobs) cards.push(t.x, t.y, t.vis > 0.3 ? 100 : 0);
+  for (const t of m.isles?.all ?? []) cards.push(t.him.x, t.him.y);
   for (const { frame } of m.bunches) cards.push(frame.x, frame.y);
   return { cards, wings, lines };
 }

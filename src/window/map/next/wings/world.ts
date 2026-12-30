@@ -15,8 +15,9 @@ import { askedAt, waitsSince } from '../../../waitsSince';
 import { FAILED, SILENT, canceledThere, chatSays, commandFailed, endedAsking, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
-import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
+import { type Arranged, BUNCH, PAIR, howMany, isPair, release } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
+import { OLDER_OF, adopt, countOf as countIn, isShown, isleBy, isleOf, isleOfOlder, titleOf } from './free';
 import { gaps } from './camera';
 import { telling } from './pieces';
 import { clean, wrap } from './text';
@@ -31,6 +32,7 @@ export interface Input {
   arranged?: Arranged; // where he put them, and his groups
   signs?: ReadonlyMap<Id, 'open' | 'failed'>; // the tasks that are not over although their chats finished (Model.signs)
   saw?: ReadonlySet<Id>; // what failed and he has seen (Model.saw)
+  counts?: { left?: readonly Id[]; reads: boolean }; // of the head of the map (counts.ts): who is in no number, and whether the open chats are still looked for
 }
 
 export const TOLD = 'told:'; // the id of such lines on a card begins so (Card.told); the id of the chat follows
@@ -211,7 +213,7 @@ export function sameHere(was: Input, now: Input): boolean {
 const asksAtEnd = (c: MapChat | undefined): boolean => !!c && !!endedAsking(c as Protocol);
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, signs, saw }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, signs, saw, counts }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
   m.within = within;
   const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
@@ -225,6 +227,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   m.tasks = tasks;
   m.signs = signs ?? new Map();
   m.saw = saw ?? new Set();
+  m.uncounted = new Set(counts?.left);
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 
   // Work of long ago is older. Who stands there already stays.
@@ -240,7 +243,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   const here = all.filter((w) => !older.has(w));
   // Who comes only because he asked who heard something goes again with the answer.
   m.guests = new Set(guests ? here.filter((w) => w.chats.some((c) => guests.has(c.id)) && w.chats.every((c) => m.guests.has(c.id) || !m.byId.has(c.id))).flatMap((w) => w.chats.map((c) => c.id)) : []);
-  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? called(c.id) : '' })));
+  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? called(c.id) : '', of: w.chats[0]!.id })));
 
   const orders = new Map<Id, Message>();
   for (const x of app.messages) if (x.from === 'user' && x.kind === 'user' && !x.byApp && x.status !== 'dropped' && x.status !== 'failed') orders.set(x.to, x);
@@ -320,7 +323,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
     // Who leaves meanwhile leaves his hand too; the rest stays in it.
     const { id } = m.held;
     m.held.all = m.held.all.filter(([c]) => m.byId.get(c.id) === c);
-    if (!m.held.all.length || (!id.startsWith(BUNCH) && !m.byId.has(id))) [m.chosen, m.held] = [m.chosen || m.held.rest, null];
+    if ((!m.held.all.length && !m.held.name) || (!id.startsWith(BUNCH) && !m.byId.has(id))) release(m);
   }
   m.joins = arranged?.joins ?? m.joins;
   for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));
@@ -328,9 +331,11 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   // One looks first at who asks him, then at what was cut off, then at what failed, then where most goes on.
   const urgent = (c: Chat): number => (c.asks !== null ? (c.cut ? 5e5 : 1e6) : c.now.state === 'crashed' ? 1e5 : liveIn(c) + (c.works ? 0.5 : 0));
   const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || holdsMost(b) - holdsMost(a) || (a.asks !== null ? a.since - b.since : 0) || b.last - a.last)[0]?.id ?? null;
-  if (chats.length) m.opened ??= now;
+  if (chats.length || (arranged?.free && !counts?.reads)) m.opened ??= now; // while the open chats are still looked for, his tasks only seem to be empty
   if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
-  inOrder(m);
+  inOrder(m, !!arranged?.free);
+  adopt(m, arranged?.free, (id) => !m.uncounted.has(id) && !isShort(known.get(id) ?? { found: null, parentId: null }));
+  if (m.isles && m.held && (offline || (m.held.name && !isleBy(m, m.held.id)))) release(m); // the task went, or nothing that he does reaches the engine
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
   for (const c of chats) c.bunch = null;
   const begins = chats.map((c) => (c.name === c.role ? nameParts(c.name)[0] : ''));
@@ -342,6 +347,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
       for (let p = c.parent; p; p = p.parent) if (all.includes(p)) return m.places.has(c.id);
       return true;
     });
+    if (m.isles && own.some((c) => isleOf(m, c) !== isleOf(m, own[0]!))) return [];
     for (const c of own) c.bunch = id;
     return own.length ? [{ id, name, all: ids, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
   });
@@ -412,8 +418,10 @@ function byUse(m: Model, all: readonly Chat[]): Chat[] {
 
 // His chats, and those that each chat leads. Settled by the first state that knows them and kept while the map is open and one of
 // them is left; who is new comes outermost, on the side with fewer, and among those that a chat leads last.
-function inOrder(m: Model): void {
-  for (const c of m.chats) {
+// free: on the free map they stand as they came, so that nobody moves the others when he is at work, nor after a restart.
+function inOrder(m: Model, free: boolean): void {
+  if (free) m.led.clear();
+  else for (const c of m.chats) {
     const was = m.led.get(c.id) ?? (c.kids.length > FEW_LED ? byUse(m, c.kids) : c.kids).map((k) => k.id);
     const ids = [...was, ...c.kids.map((k) => k.id).filter((id) => !was.includes(id))];
     m.led.set(c.id, ids);
@@ -448,6 +456,7 @@ function inOrder(m: Model): void {
 
 // He went to another project and comes back: all stand in the order in which he left them.
 export function asLeft(m: Model, was: Model): void {
+  m.seats = was.seats;
   [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id).filter((id) => !was.guests.has(id)))];
   m.lists = was.lists;
 }
@@ -466,7 +475,7 @@ const OPENS = 1500; // ms in which it is still opening: what comes later has no 
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
 export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
-const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
+const stands = (m: Model, id: string) => m.byId.has(id) || !!trackAt(m, id) || m.within.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || !!isleOfOlder(m, id) || !!isleBy(m, id) || id.startsWith('done:') || id.startsWith(TOLD) || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
@@ -474,7 +483,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], jobs: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, timed: false, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, steps: {}, wordy: false, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, steps: {}, wordy: false, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, mute: false, tall: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -843,7 +852,12 @@ export function readerOf(m: Model): { id: string; name: string }[] {
     out.push({ id: a.id, name: `${a.full}, agent of ${a.chat.name}: ${is}` });
   }
   for (const g of m.bunches) out.push({ id: BUNCH + g.id, name: isPair(g.id) ? `${g.name} ${g.chats.map((c) => c.builds).join(', ')}. ${howMany(m, g)}` : `Group ${g.name}: ${g.chats.map((c) => c.name).join(', ')}` });
-  if (m.older.length) out.push({ id: 'older', name: plural(m.older.length, 'older chat') });
+  for (const t of m.isles?.all.filter(isShown) ?? []) {
+    const { text, asks } = countIn(m, t);
+    out.push({ id: BUNCH + t.id, name: `${t.other ? titleOf(t) : `Task ${titleOf(t)}`}: ${[text, asks].filter(Boolean).join(', ')}` });
+    if (t.older.length) out.push({ id: OLDER_OF + t.id, name: `${plural(t.older.length, 'older chat')} of ${titleOf(t)}` });
+  }
+  if (m.older.length && !m.isles) out.push({ id: 'older', name: plural(m.older.length, 'older chat') });
   return out;
 }
 

@@ -10,12 +10,23 @@ import { half, reach, winged } from '../wings/paths';
 import { ease, level, one, wide, type Chat, type Model } from '../wings/model';
 import { broke, talkRoom, wantHim } from '../wings/world';
 import { groundOf as groundOfJob, roomOf } from '../wings/tracks';
+import { isleBy, isleUnder, liftIsle } from '../wings/free';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
 export interface Arranged {
   places: ReadonlyMap<Id, Spot>; // of chats: the upper left corner of the card
   groups: readonly { id: Id; name: string; chats: readonly Id[] }[];
   joins: ReadonlySet<Id>; // chats that can be in a group: a task is in it with the chat that leads it, not with each of its chats
+  free?: Free; // the project has groups: each is a small map of its own (wings/free.ts), and `groups` has only those that the app made of two
+}
+// What he arranged on the free map (FreeMap), of chats and in px.
+export interface Free {
+  tasks: readonly { id: Id; name: string }[]; // his groups, in the order they were made
+  of: ReadonlyMap<Id, Id>; // the one that a chat is in
+  none: ReadonlySet<Id>; // chats that he put in none himself
+  names: ReadonlyMap<Id, Spot & { turn: number; mid: { id: Id; y: number } | null }>;
+  cards: ReadonlyMap<Id, Spot & { of: Id }>;
+  order: ReadonlyMap<Id, readonly Id[]>;
 }
 export interface Bunch {
   id: Id;
@@ -29,8 +40,15 @@ export interface Held {
   all: [c: Chat, x: number, y: number][]; // who goes along, and where each stood
   by: Spot;
   into: Id | null; // the group it would come into, or stay in
+  over?: Id; // the task over whose tab he has it
   rest: boolean; // the app chose the view in which he took it, and he did not move the map since
+  name?: Spot; // on the free map: where the name stood that he took
   own: { id: Id; ground: Rect; x: number } | null; // its group as it was when he took it: so far it stays in it, and x: where the name begins
+}
+// Whatever ends it, all that belongs to it ends here.
+export function release(m: Model): void {
+  if (m.held?.rest) m.chosen = true;
+  m.held = null;
 }
 export const BUNCH = 'group:';
 // The app made it of two that build two answers to one question (arranged.ts): nothing is put into it, and nobody moves or renames it.
@@ -55,22 +73,23 @@ export function ground(m: Model, c: Chat): Box[] {
 }
 // One that he placed is as high as the room that it keeps, and gets smaller in the middle of that, as the others do: so nobody
 // around it moves when its buttons go.
-const highOf = (c: Chat): number => Math.max(c.h ?? 0, c.kept);
-function planOf(m: Model): Plan {
+export const highOf = (c: Chat): number => Math.max(c.h ?? 0, c.kept);
+// of: a part of the map that is laid out by itself, before it a name so long.
+export function planOf(m: Model, { roots, mid, places, bunches }: Pick<Model, 'roots' | 'mid' | 'places' | 'bunches'> = m, still?: number): Plan {
   // Its jobs stand below whom it leads, each on so much ground that the lines are as far apart as they should be.
   const jobs = (c: Chat): Unit[] => c.jobs.map((t) => ({ id: t.id, kids: [], boxes: [[-half(m), -roomOf(m, t), half(m), roomOf(m, t)]], left: half(m), reach: half(m), h: 2 * roomOf(m, t) }));
-  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.jobs.length ? [...c.kids.map(unit), ...jobs(c)] : c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: m.places.has(c.id) ? highOf(c) : (c.h ?? 0) });
+  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.jobs.length ? [...c.kids.map(unit), ...jobs(c)] : c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: places.has(c.id) ? highOf(c) : (c.h ?? 0) });
   // Beside a wing there is room for what he said; before a bare card it needs some.
-  const n = m.roots.length;
-  const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: m.older.length ? OLDER + 4 : 0 };
+  const n = still === undefined ? roots.length : 2; // a name keeps its place whoever comes
+  const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: still !== undefined ? 12 : m.older.length ? OLDER + 4 : 0, ...(still === undefined ? {} : { still }) };
   return {
-    roots: m.roots.map(unit), mid: m.mid, half: half(m), places: m.places, head: m.head, gap: level(m, 'gap'), you,
-    groups: m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id), ...(isPair(g.id) ? { fixed: true as const } : {}) })),
+    roots: roots.map(unit), mid, half: half(m), places, head: m.head, gap: level(m, 'gap'), you,
+    groups: bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id), ...(isPair(g.id) ? { fixed: true as const } : {}) })),
     talks: m.rooms,
   };
 }
 // What he arranged is kept, so a fault in it would come back each time the map opens. Then it stands in the order of the app.
-function laidOut(plan: Plan, was: Laid | null): Laid {
+export function laidOut(plan: Plan, was: Laid | null): Laid {
   try {
     return lay(plan, was);
   } catch (e) {
@@ -122,6 +141,8 @@ export function frames(m: Model): void {
 /* ---------- in his hand ---------- */
 
 export function lift(m: Model, id: string): Held | null {
+  const isle = isleBy(m, id);
+  if (isle) return liftIsle(isle);
   const c = m.byId.get(id);
   const g = m.bunches.find((x) => BUNCH + x.id === id && !isPair(x.id));
   if (c?.is === 'chat' && c.asked) return null; // no chat: it goes with the one that asked
@@ -143,6 +164,7 @@ export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
   if (c?.is !== 'chat') return;
   const [, x, y] = held.all.find(([q]) => q === c)!; // not where it is drawn: that comes with the next frame
   const at = { x: x + move.x - half(m), y: y + move.y - c.h! / 2, w: 2 * half(m), h: c.h! };
+  if (m.isles) return void (held.into = isleUnder(m, held, pointer));
   const { own } = held;
   const stays = own && m.bunches.some((g) => g.id === own.id) && inside(own.ground, { x: at.x + at.w / 2, y: at.y + at.h / 2 }) ? own.id : null;
   held.into = !m.joins.has(c.id) ? null : (groupUnder(at, pointer, new Map(m.bunches.filter((g) => g.id !== own?.id && !isPair(g.id)).map((g) => [g.id, g.frame]))) ?? stays);
@@ -198,10 +220,6 @@ function beside(m: Model, held: Held): number {
   const lines = [...(group.length ? [Math.min(...group)] : []), ...there.map((q) => q.X).filter((x) => Math.abs(x - was) < 1).slice(0, 1), app];
   const dx = lines.map((x) => x - was - held.by.x).find((d) => Math.abs(d) <= LINE + 0.01);
   return dx ?? 0;
-}
-// From a menu: in the group it stands below the others, or in a group that the app placed, in the order of the app.
-export function intoGroup(m: Model, id: Id, group: Id): Arrange | null {
-  return m.byId.get(id)?.is === 'chat' ? { places: m.places.has(id) ? { [id]: null } : {}, tasks: allInto(m, id, group) } : null;
 }
 // Out of the frame of its group, to the nearest free place.
 export function outOfGroup(m: Model, id: Id): Arrange | null {

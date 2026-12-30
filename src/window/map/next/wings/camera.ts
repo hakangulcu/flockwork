@@ -2,6 +2,8 @@
 // there. A small map is shown in a closer way before its words get small. The sentence at the top left stays free.
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
+import { TABS, chatsOf, isOn, isSmall, isThere, meet, onIsle } from './focus';
+import { asIsle, groundsOf, isShown, isleOf, nameGround, seatOf, type Isle } from './free';
 import { bounds, layout } from './layout';
 import { SIDE, isBare, isCut, isWhole, low, needingAt, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
@@ -17,7 +19,7 @@ import { askers, broke, brokenOnes, failedAt, failedOnes, opens, silentOnes } fr
 
 const [LEAST, MOST] = [0.1, 2.6];
 const WITH_ALL = 0.04; // Fit goes farther than he does by hand, when all of it has no room else
-type Box = [x0: number, y0: number, x1: number, y1: number];
+type Box = readonly [x0: number, y0: number, x1: number, y1: number];
 const around = (all: readonly Box[]): Box => [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.max(...all.map((b) => b[2])), Math.max(...all.map((b) => b[3]))];
 
 export const SMALL = 0.93; // down to here no letter grows, and 13 px are 12
@@ -44,7 +46,7 @@ function allIn(m: Model): Look {
   const lit = m.heard ? m.chats.filter((c) => m.heard!.chats.has(c.id)) : [];
   const b = bounds(m);
   const his = lit.some((c) => m.heard!.chats.get(c.id)!.way?.from === 'user') ? [[m.him.X - 30, m.him.Y - 30, m.him.X, m.him.Y + 30] as Box] : [];
-  const box = lit.length ? around([...his, ...lit.map((c): Box => [c.X - H, c.Y - c.U, c.X + H, c.Y + c.D])]) : (m.seen = m.seen ? around([m.seen, b]) : b); // as fitted: it does not breathe with each agent
+  const box = lit.length ? around([...his, ...lit.map((c): Box => [c.X - H, c.Y - c.U, c.X + H, c.Y + c.D])]) : (m.seen = m.seen ? [...around([m.seen, b])] : b); // as fitted: it does not breathe with each agent
   const k = clamp(Math.min(w / (box[2] - box[0]), h / (box[3] - box[1]), cutSize(m)), WITH_ALL, MOST);
   const at = centred(m, k, box, freeOf(m));
   if (!m.heard) {
@@ -215,7 +217,7 @@ export function fitted(m: Model, spare = 0): Look {
     const k = clamp(Math.min(w / (x1 - x0), h / (y1 - y0)), LEAST, 1.12);
     return [k, pad + (w - (x0 + x1) * k) / 2, top + (h - (y0 + y1) * k) / 2];
   };
-  const a = below(26);
+  const a = below(m.isles ? TABS + 12 : 26);
   const free = (f: Look) => freeOf(m) - pad - (x1 * f[0] + f[1]);
   const even = (f: Look): Look => {
     if (m.level) f[1] += Math.min(16, Math.max(0, free(f)) * 0.35);
@@ -231,7 +233,7 @@ export function fitted(m: Model, spare = 0): Look {
     // His line to it, with his words on it.
     if (c.his) {
       const said = c.order ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 34 : 0;
-      see(m.him.x + (Math.abs(m.him.y - c.y) < 1 ? 0 : 60), c.y - said - 8);
+      asIsle(m, c, () => see(m.him.x + (Math.abs(m.him.y - c.y) < 1 ? 0 : 60), c.y - said - 8));
     }
     if (!winged(m, c, 'L')) {
       see(c.x - half(m), c.y - c.U);
@@ -247,6 +249,7 @@ export function fitted(m: Model, spare = 0): Look {
     const top = named.at(-1);
     if (top && c.groups.length) see(top.x - 14 - (c.headW || 320), top.y - (top.hp ?? 0) / 2 - 32);
   }
+  if (m.isles) for (const b of nameGround(m)) see(b[0], b[1]);
   for (const t of m.jobs) if (t.vis >= 0.3) see(t.x - half(m), t.y - UP * m.Z);
   if (m.step.below || need > free(a)) {
     m.step.below = true;
@@ -328,7 +331,7 @@ function cutIt(m: Model, lay: () => void): void {
 // Fits all at once, in the roomiest way that can be read. soft: the look glides there.
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
-  const { all } = m;
+  const { all, rows } = m;
   m.all = null;
   for (const c of m.chats) c.kept = 0;
   if (!soft) (m.before ?? m).lettering = null;
@@ -343,9 +346,24 @@ export function settle(m: Model, soft = false): void {
     m.laid = from;
     layout(m);
   };
+  if (m.isles?.drawn && !opens(m)) {
+    // Nobody changes his place because the window does: only the look goes there.
+    m.rows = Math.max(0, rows);
+    layAll();
+    anew(m);
+    [m.aim, m.still, m.swift, m.alive] = [null, soft ? 0 : 9, soft ? 0.9 : 0, soft && alive];
+    [m.k, m.tx, m.ty] = soft ? was : wanted(m);
+    return;
+  }
   setScale(m, 1);
   m.head = HEAD;
-  for (let l = 0; l < 3; l++) {
+  const drawn = m.isles && !m.isles.fresh ? m.isles.drawn : null; // as it was when all got their places
+  if (drawn) {
+    setScale(m, drawn.KF);
+    setLevel(m, drawn.level);
+    layAll();
+    anew(m);
+  } else for (let l = 0; l < 3; l++) {
     setLevel(m, l);
     layAll();
     anew(m);
@@ -354,6 +372,13 @@ export function settle(m: Model, soft = false): void {
     if (k < 0.9 && l < 2) continue;
     anew(m);
     k = shrink(m, k, layAll);
+    if (m.isles && !isRead(m, k)) {
+      setScale(m, 1);
+      setLevel(m, 1);
+      layAll();
+      anew(m);
+      break;
+    }
     if (!isRead(m, k)) {
       cutIt(m, layAll);
       break;
@@ -366,6 +391,7 @@ export function settle(m: Model, soft = false): void {
     break;
   }
   countRows(m, from);
+  if (m.isles) m.isles.drawn = { level: m.level, KF: m.KF };
   // In another window he goes on looking at all of it; so are all who heard a sentence shown, also on a map that is lit as it opens.
   if (m.cut && (all || m.heard)) m.all = all ?? { over: false, lettering: null };
   m.aim = null;
@@ -407,6 +433,7 @@ function goOver(m: Model, { KF, rows, ...way }: Way): void {
 // A map that is cut can be read as a whole again after somebody went, or a card got smaller. To find that out it is laid out several
 // times: once for all changes within WAITS, and never in between.
 function wayBack(m: Model): Way | null {
+  if (m.isles) return null;
   const news = `${newsOf(m)}|${m.beyond.length}`;
   if (m.tried.news !== news) m.tried = { news, wait: m.tried.wait || WAITS };
   if (!m.tried.wait) return null;
@@ -432,6 +459,7 @@ export function hasButtons(m: Model, c: Chat, high: number, more = 0, fresh = fa
 
 // One step. Says true while it moves.
 export function look(m: Model): boolean {
+  if (m.on && !m.heard) stayOn(m);
   m.swift = Math.max(0, m.swift - m.dt);
   if (m.fits && !m.heard && !m.held && !m.returns && m.fitFor !== fitFor(m)) refit(m, true);
   if (m.returns) {
@@ -458,7 +486,7 @@ export function look(m: Model): boolean {
   if (m.side && !m.held && !m.fits && fill(m, to ?? [m.k, m.tx, m.ty])) to = m.aim;
   if (m.auto && to && !m.all) {
     const [k] = to;
-    const other = !m.cut && m.loose <= 0 && (!isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05)));
+    const other = !m.isles && !m.cut && m.loose <= 0 && (!isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05)));
     m.low = other ? m.low + m.dt : 0;
     if (m.low > WAITS) goOver(m, asOpened(m));
   }
@@ -468,6 +496,8 @@ export function look(m: Model): boolean {
   }
   const d = Math.abs(to[0] - m.k) * 900 + Math.abs(to[1] - m.tx) + Math.abs(to[2] - m.ty);
   if (d < 0.4 || !m.alive) {
+    // Once it stands it stays: what grows on it does not move the map under him.
+    if (m.isles && m.auto && !opens(m) && m.alive) [m.auto, m.chosen] = [false, true];
     [m.k, m.tx, m.ty] = to;
     if (!m.auto) m.aim = null;
     m.still++;
@@ -532,9 +562,9 @@ export function zoomTo(m: Model, by: number): void {
   const mid = centred(m, n, b, 2 * x);
   const [isWide, isHigh] = [(b[2] - b[0]) * n > 2 * x - 2 * EDGE, (b[3] - b[1]) * n > m.VH - m.top.bottom - ROOF - FOOT];
   m.aim = [n, isWide ? x - ((x - tx) * n) / k : mid[1], isHigh ? y - ((y - ty) * n) / k : mid[2]];
-  if (!m.chats.length || !isBare(m, m.aim)) return;
+  if (!isBare(m, m.aim)) return;
   const far = (c: Chat) => Math.hypot(c.x * k + tx - x, c.y * k + ty - y);
-  const c = m.chats.reduce((a, q) => (far(q) < far(a) ? q : a));
+  const c = m.chats.filter((q) => isOn(m, q)).reduce((a, q) => (far(q) < far(a) ? q : a));
   m.aim = [n, x - c.x * n, y - c.y * n];
 }
 export function goTo(m: Model, x: number, y: number): void {
@@ -545,7 +575,7 @@ export function goTo(m: Model, x: number, y: number): void {
 // All of it: as it is when it can be read, else small, and from there back to what he saw.
 export function fit(m: Model): void {
   if (m.heard) return anewOf(m);
-  if (m.all && (m.auto || !canRead(m))) {
+  if (!m.on && m.all && (m.auto || !canRead(m))) {
     m.fits = false;
     return turn(m, null);
   }
@@ -555,6 +585,8 @@ export function fit(m: Model): void {
 // zoom by hand.
 export function fitTo(m: Model, way: Fits): void {
   if (m.heard) return anewOf(m);
+  if (way === 'all' && fromTask(m)) return;
+  m.on = null;
   const open = way === 'open' ? openGround(m) : null;
   if (way === 'open' && !open) return;
   byHand(m);
@@ -651,7 +683,7 @@ const RETURNS = 1.6; // seconds
 // The map only moves for the side when what was pressed would lie under it. It may move itself while it unfolds, or be off its
 // way in a window of another size: so look() asks until it stands. covered: px at the right.
 export function show(m: Model, id: string, covered: number): void {
-  m.shows = { id, covered };
+  if (!isAway(m, id)) m.shows = { id, covered };
 }
 // Of a list of agents: the chat of the one that stands first in it (ListSide.tsx).
 function firstIn(m: Model, id: string): Chat | undefined {
@@ -663,7 +695,7 @@ function firstIn(m: Model, id: string): Chat | undefined {
 const ITS_NAME = 180;
 function withItsChat(m: Model, a: Agent, covered: number): void {
   const c = a.chat;
-  const [H, h] = [half(m), (c.h ?? 0) / 2];
+  const [H, h] = [half(m), withButtons(c) / 2];
   const [x, y] = [a.x - c.x + c.X, a.y - c.y + c.Y];
   const k = m.auto ? wanted(m)[0] : (m.aim?.[0] ?? m.k);
   const [x0, x1] = [Math.min(c.X - H, x - ITS_NAME / k), Math.max(c.X + H, x + ITS_NAME / k)];
@@ -672,6 +704,8 @@ function withItsChat(m: Model, a: Agent, covered: number): void {
   const [y0, y1] = [Math.max(Math.min(c.Y - h, y - 24), c.Y + h - long), Math.min(Math.max(c.Y + h, y + 24), c.Y - h + long)];
   reveal(m, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, covered, (y1 - y0) / 2);
 }
+// How high a card is where it comes to stand: there its buttons have room.
+const withButtons = (c: Chat): number => (c.mute ? c.tall : (c.h ?? 0));
 function follow(m: Model): void {
   const { id, covered } = m.shows!;
   if (!m.moving) m.shows = null;
@@ -681,7 +715,7 @@ function follow(m: Model): void {
   if (o?.is === 'agent' && !o.listed) withItsChat(m, o, covered);
   else if (o) {
     const c = o.is === 'agent' ? o.chat : o; // it stands in the list under the card
-    reveal(m, c.X, c.Y, half(m), covered, (c.h ?? 0) / 2);
+    reveal(m, c.X, c.Y, half(m), covered, withButtons(c) / 2);
   }
   else if (job) reveal(m, job.X, job.Y + ((DOWN - UP) / 2) * m.Z, half(m), covered, ((UP + DOWN) / 2) * m.Z);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
@@ -703,8 +737,8 @@ function fill(m: Model, at: Look): boolean {
   if (!bare || !may) return false;
   const [k, tx, ty] = at;
   const far = (c: Chat) => Math.hypot(c.X * k + tx - (m.VW - m.side) / 2, c.Y * k + ty - m.VH / 2);
-  const isHere = (id: string) => m.byId.has(id.replace(/^done:/, '')) || !!trackAt(m, id) || m.talks.has(id) || m.beyond.some((f) => farKey(f) === id);
-  const id = [m.sel, m.stands].find((x) => x && isHere(x)) ?? m.chats.filter((c) => c.vis > 0.5).reduce((a, b) => (far(b) < far(a) ? b : a)).id; // not one that is leaving
+  const isHere = (id: string) => !isAway(m, id) && (m.byId.has(id.replace(/^done:/, '')) || !!trackAt(m, id) || m.talks.has(id) || m.beyond.some((f) => farKey(f) === id));
+  const id = [m.sel, m.stands].find((x) => x && isHere(x)) ?? m.chats.filter((c) => isThere(m, c)).reduce((a, b) => (far(b) < far(a) ? b : a)).id; // not one that is leaving
   show(m, id, m.side);
   follow(m);
   return !m.auto;
@@ -718,7 +752,7 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   // One that is wider than the room shows its left end, where its name begins.
   const dx = sx - w < 24 || 2 * w > room - 48 ? 24 + w - sx : sx + w > room - 24 ? room - 24 - w - sx : 0;
   // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
-  const least = high * k + (isCut(m) || sx + dx - w < m.top.right + 14 ? m.top.bottom + ROOF : 20);
+  const least = high * k + (isCut(m) || sx + dx - w < m.top.right + 14 ? m.top.bottom + ROOF : 20 + (m.isles ? TABS : 0));
   const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, low(m) - Math.max(90, high * k + 92)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
@@ -745,7 +779,7 @@ function toCard(m: Model, c: Chat, sideways: boolean): [tx: number, ty: number] 
     return a >= lo - spare && b <= hi + spare ? was : clamp(was, lo + long / 2 - at, Math.max(lo + long / 2, hi - long / 2) - at);
   };
   const { k, tx, ty } = m;
-  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, c.h! * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
+  return [to(sideways, tx, c.X * k, 2 * half(m) * k, EDGE, rightOf(m) - EDGE, EDGE - SIDE), to(!sideways, ty, c.Y * k, withButtons(c) * k, m.top.bottom + ROOF, low(m) - FOOT, 0)];
 }
 // Goes to those that lie outside in that direction, at the size one looks at now: to the first of those who need him there, as the word
 // names them, and when nobody does at most one window far. Says whether the map goes anywhere for it.
@@ -775,3 +809,67 @@ export function slideAgain(m: Model, was: Pressed | null, now: Omit<Pressed, 'ed
   if (!edge) return null;
   return slideTo(m, edge) ? { edge, ...now } : was;
 }
+
+/* ---------- one task alone, and back ---------- */
+
+const windowOf = (m: Model): string => `${m.VW} ${m.VH}`;
+const lookNow = (m: Model): Look => (m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]));
+const isAt = (a: Look, b: Look): boolean => a.every((v, i) => Math.abs(v - b[i]!) < (i ? 0.5 : 0.0005));
+
+// The task comes as near as it fits, and all others go. Once more, and it comes near again.
+export function toTask(m: Model, t: Isle): void {
+  const fitIt = (b: Box) => fitBox(m, b);
+  const at = lookNow(m);
+  if (m.heard) {
+    byHand(m); // while it shows who heard a sentence nobody goes
+    return void ([m.aim, m.swift, m.moving] = [fitIt(around(groundsOf(m, t, seatOf(t)))), 0.9, true]);
+  }
+  const back = m.on?.back ?? { look: at, rest: rests(m), fits: m.fits, window: windowOf(m) };
+  m.on = { id: t.id, back, at, box: [0, 0, 1, 1], window: windowOf(m), side: m.side, aside: false, news: '', next: '' };
+  const box = meet(m, fitIt);
+  byHand(m);
+  [m.aim, m.swift, m.moving] = [fitIt(box), 0.9, true];
+  Object.assign(m.on, { at: m.aim, box });
+}
+// All of them, exactly as he saw them before, whoever came or went meanwhile: the words at the edge count who is out of sight. Only when it
+// was the app that showed him all, and the window is another one since, all are fitted into it again. Says false when no task was alone.
+export function fromTask(m: Model): boolean {
+  if (!m.on || m.heard) return false;
+  const { look, rest, fits, window } = m.on.back;
+  m.on = null;
+  byHand(m);
+  [m.swift, m.moving, m.chosen, m.fits] = [0.9, true, rest, fits];
+  if ((rest || fits) && window !== windowOf(m)) {
+    if (fits) refit(m, true);
+    else [m.auto] = [true, settle(m, true)];
+  } else m.aim = look;
+  return true;
+}
+// What is open belongs to another task than the one that is on: that one comes. Who stands beside the task as a small card is there already.
+export function bring(m: Model, id: string): void {
+  const [c] = chatsOf(m, id);
+  const t = c && isleOf(m, c);
+  if (t && isAway(m, id) && !chatsOf(m, id).some((q) => isSmall(m, q.id))) toTask(m, t);
+}
+function isAway(m: Model, id: string): boolean {
+  const its = onIsle(m) ? chatsOf(m, id) : [];
+  return its.length > 0 && !its.some((c) => isOn(m, c));
+}
+// In each frame. He removed the task, writes the name of another one, or has another window now: as long as he did not move the map
+// himself, the task stays all in sight. It moves over for the side only where that covers a part of it, and never gets small for it.
+function stayOn(m: Model): void {
+  const on = m.on!;
+  const t = m.isles?.all.find((q) => q.id === on.id);
+  if (!t || !isShown(t)) return void fromTask(m);
+  const names = m.naming && m.isles!.all.find((q) => q.id === m.naming!.id);
+  if (names && names !== t && names.at) return toTask(m, names);
+  if (on.side === m.side && on.window === windowOf(m)) return;
+  const [was, still] = [on.side, isAt(m.aim ?? [m.k, m.tx, m.ty], on.at)];
+  const covers = m.side > was && on.box[2] * on.at[0] + on.at[1] > rightOf(m) - EDGE;
+  const again = on.window !== windowOf(m) || (covers ? fitBox(m, on.box)[0] >= ASIDE : on.aside);
+  [on.side, on.window] = [m.side, windowOf(m)];
+  if (!still || !again) return;
+  toTask(m, t);
+  m.on!.aside = m.side > 0;
+}
+const ASIDE = 0.85;
