@@ -4386,6 +4386,12 @@ it('shows the two that build both answers in one column below the question, the 
     // As soon as he puts one of the two somewhere himself, his order counts.
     put({ ...project, places: { [CHAT + 'b-two']: { x: 900, y: 400 }, 'b-cart2': { x: 900, y: 400 } } });
     expect(m.bunches).toEqual([]);
+    // That is the one that builds, and not who leads it.
+    if (!led) continue;
+    put({ ...project, places: { [CHAT + 'b-one']: { x: 900, y: 400 } } });
+    expect(m.bunches).toEqual([]);
+    put({ ...project, places: { 'b-cart': { x: 900, y: 400 } } });
+    expect(m.bunches.length).toBe(1);
   }
 });
 

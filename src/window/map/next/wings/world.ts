@@ -15,7 +15,7 @@ import { askedAt, waitsSince } from '../../../waitsSince';
 import { FAILED, SILENT, canceledThere, chatSays, commandFailed, endedAsking, isPresent, limitUntil, lineOf, modelOn, nameIn, nameOf, nameParts, planSays, saidNothing, silentFor, usedUp } from '../../../../shared/says';
 import { NOT_HEARD } from '../../../told';
 import { hisOf, rowsOf } from '../hands/column';
-import { type Arranged, BUNCH, PAIR, howMany, isPair } from '../hands/places';
+import { type Arranged, BUNCH, PAIR, howMany, isPair, release } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { OLDER_OF, adopt, countOf as countIn, isShown, isleBy, isleOf, isleOfOlder, titleOf } from './free';
 import { gaps } from './camera';
@@ -32,6 +32,7 @@ export interface Input {
   arranged?: Arranged; // where he put them, and his groups
   signs?: ReadonlyMap<Id, 'open' | 'failed'>; // the tasks that are not over although their chats finished (Model.signs)
   saw?: ReadonlySet<Id>; // what failed and he has seen (Model.saw)
+  counts?: { left?: readonly Id[]; reads: boolean }; // of the head of the map (counts.ts): who is in no number, and whether the open chats are still looked for
 }
 
 export const TOLD = 'told:'; // the id of such lines on a card begins so (Card.told); the id of the chat follows
@@ -212,7 +213,7 @@ export function sameHere(was: Input, now: Input): boolean {
 const asksAtEnd = (c: MapChat | undefined): boolean => !!c && !!endedAsking(c as Protocol);
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, signs, saw }: Input, at: number): boolean {
+export function sync(m: Model, { app: whole, transcripts, project, offline = false, keeps, guests: visitors, arranged, signs, saw, counts }: Input, at: number): boolean {
   const { app, within, all: questions } = together(whole, project, transcripts);
   m.within = within;
   const guests = visitors && new Set([...visitors].map((id) => within.get(id) ?? id));
@@ -226,6 +227,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   m.tasks = tasks;
   m.signs = signs ?? new Map();
   m.saw = saw ?? new Set();
+  m.uncounted = new Set(counts?.left);
   const called = (id: Id) => nameIn(known.get(id)!, tasks.get(known.get(id)!.taskId ?? ''));
 
   // Work of long ago is older. Who stands there already stays.
@@ -321,7 +323,7 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
     // Who leaves meanwhile leaves his hand too; the rest stays in it.
     const { id } = m.held;
     m.held.all = m.held.all.filter(([c]) => m.byId.get(c.id) === c);
-    if ((!m.held.all.length && !m.held.name) || (!id.startsWith(BUNCH) && !m.byId.has(id))) [m.chosen, m.held] = [m.chosen || m.held.rest, null];
+    if ((!m.held.all.length && !m.held.name) || (!id.startsWith(BUNCH) && !m.byId.has(id))) release(m);
   }
   m.joins = arranged?.joins ?? m.joins;
   for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));
@@ -329,10 +331,11 @@ export function sync(m: Model, { app: whole, transcripts, project, offline = fal
   // One looks first at who asks him, then at what was cut off, then at what failed, then where most goes on.
   const urgent = (c: Chat): number => (c.asks !== null ? (c.cut ? 5e5 : 1e6) : c.now.state === 'crashed' ? 1e5 : liveIn(c) + (c.works ? 0.5 : 0));
   const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || holdsMost(b) - holdsMost(a) || (a.asks !== null ? a.since - b.since : 0) || b.last - a.last)[0]?.id ?? null;
-  if (chats.length) m.opened ??= now;
+  if (chats.length || (arranged?.free && !counts?.reads)) m.opened ??= now; // while the open chats are still looked for, his tasks only seem to be empty
   if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
-  inOrder(m);
-  adopt(m, arranged?.free);
+  inOrder(m, !!arranged?.free);
+  adopt(m, arranged?.free, (id) => !m.uncounted.has(id) && !isShort(known.get(id) ?? { found: null, parentId: null }));
+  if (m.isles && m.held && (offline || (m.held.name && !isleBy(m, m.held.id)))) release(m); // the task went, or nothing that he does reaches the engine
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
   for (const c of chats) c.bunch = null;
   const begins = chats.map((c) => (c.name === c.role ? nameParts(c.name)[0] : ''));
@@ -415,8 +418,10 @@ function byUse(m: Model, all: readonly Chat[]): Chat[] {
 
 // His chats, and those that each chat leads. Settled by the first state that knows them and kept while the map is open and one of
 // them is left; who is new comes outermost, on the side with fewer, and among those that a chat leads last.
-function inOrder(m: Model): void {
-  for (const c of m.chats) {
+// free: on the free map they stand as they came, so that nobody moves the others when he is at work, nor after a restart.
+function inOrder(m: Model, free: boolean): void {
+  if (free) m.led.clear();
+  else for (const c of m.chats) {
     const was = m.led.get(c.id) ?? (c.kids.length > FEW_LED ? byUse(m, c.kids) : c.kids).map((k) => k.id);
     const ids = [...was, ...c.kids.map((k) => k.id).filter((id) => !was.includes(id))];
     m.led.set(c.id, ids);
@@ -451,6 +456,7 @@ function inOrder(m: Model): void {
 
 // He went to another project and comes back: all stand in the order in which he left them.
 export function asLeft(m: Model, was: Model): void {
+  m.seats = was.seats;
   [m.order, m.mid, m.led, m.left] = [[...was.order], was.mid, new Map(was.led), new Set(was.chats.map((c) => c.id).filter((id) => !was.guests.has(id)))];
   m.lists = was.lists;
 }
@@ -477,7 +483,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, builds: '', twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], jobs: [], born, ends: [], says: [], doing: null, order: null, asks: null, cut: false, since: 0, timed: false, asked: null, told: null, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, steps: {}, wordy: false, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, shut: null, begins: null, opens: null, steps: {}, wordy: false, kept: 0, askH: 0, askF: 0, askMore: 0, askOf: null, askY: 0, mute: false, tall: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 

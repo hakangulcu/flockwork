@@ -40,9 +40,15 @@ export interface Held {
   all: [c: Chat, x: number, y: number][]; // who goes along, and where each stood
   by: Spot;
   into: Id | null; // the group it would come into, or stay in
+  over?: Id; // the task over whose tab he has it
   rest: boolean; // the app chose the view in which he took it, and he did not move the map since
   name?: Spot; // on the free map: where the name stood that he took
   own: { id: Id; ground: Rect; x: number } | null; // its group as it was when he took it: so far it stays in it, and x: where the name begins
+}
+// Whatever ends it, all that belongs to it ends here.
+export function release(m: Model): void {
+  if (m.held?.rest) m.chosen = true;
+  m.held = null;
 }
 export const BUNCH = 'group:';
 // The app made it of two that build two answers to one question (arranged.ts): nothing is put into it, and nobody moves or renames it.

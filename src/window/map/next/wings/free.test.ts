@@ -11,7 +11,7 @@ import { arrangedOf, freeToKeep, toKeep } from '../hands/arranged';
 import { BUNCH, carry } from '../hands/places';
 import { droppedFree, intoTask, newTask } from '../hands/tasks';
 import { grab, release } from '../hands/view';
-import { bring, byHand, fit, fromTask, look, resized, settle, tick, toTask } from './camera';
+import { bring, byHand, fit, fromTask, look, resized, settle, slideTo, tick, toTask } from './camera';
 import { canAnswer, outside } from './edge';
 import { isOn, isThereToPress, tabsOf } from './focus';
 import { countOf, groundsOf, isleOf, remembered, seatOf, toTell, type Isle } from './free';
@@ -20,7 +20,7 @@ import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { inRow } from './TaskTabs';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
-import { sync } from './world';
+import { opens, sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
 vi.useFakeTimers({ toFake: ['Date'], now: new Date().setHours(15, 0, 0, 0) });
@@ -40,9 +40,9 @@ function shop(which = 'usual') {
   const chats = new ChatModel(state, transcripts, new Set(), NOW);
   const s = {
     state, chats, transcripts, project: structuredClone(state.projects[0]!) as Project, tasks: structuredClone(state.tasks) as Task[],
-    show(m: Model, at = NOW) {
+    show(m: Model, at = NOW, offline = false) {
       const arranged = arrangedOf(s.chats, s.project, s.tasks);
-      sync(m, { app: { ...s.state, projects: [s.project], tasks: s.tasks }, transcripts, project: s.project.id, arranged, keeps: new Set(arranged.places.keys()) }, at);
+      sync(m, { app: { ...s.state, projects: [s.project], tasks: s.tasks }, transcripts, project: s.project.id, arranged, offline, keeps: new Set(arranged.places.keys()) }, at);
     },
     // A frame later the map has what the app placed by itself, as the window tells it to the engine.
     keep(m: Model) {
@@ -264,6 +264,86 @@ it('the chats of a finished branch count as older in their task, which stays wit
   expect(countOf(m, isle(m, 't2'))).toMatchObject({ text: '2 older chats', older: '2 older chats' });
   expect(tabsOf(m).map((t) => t.name)).toContain('Checkout faults');
 });
+it('each step taken back brings the map back as it was, whatever he did before', () => {
+  let seed = 0;
+  const random = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2 ** 31), Math.floor((seed / 2 ** 31) * n));
+  for (let run = 0; run < 80; run++) {
+    seed = run * 7919 + 1;
+    const s = shop();
+    const m = s.open();
+    const done: { was: ReturnType<typeof standOf>; is: ReturnType<typeof standOf>; stood: ReturnType<typeof stood> }[] = [];
+    for (let n = 0; n < 3; n++) {
+      const [was, at] = [standOf(s.project, s.tasks), stood(m)];
+      const names = m.isles!.all.filter((t) => t.at).map((t) => BUNCH + t.id);
+      const ids = [...names, ...names, ...m.chats.map((c) => c.id)];
+      drag(s, m, ids[random(ids.length)]!, random(1600) - 800, random(1000) - 500);
+      expect(lies(m), `run ${run}`).toEqual([]);
+      done.push({ was, is: standOf(s.project, s.tasks), stood: at });
+    }
+    for (const { was, is, stood: at } of done.reverse()) {
+      const back = takeBack([{ was, is }], s.project, s.tasks);
+      if (back) arrange(s.project, s.tasks, back);
+      s.show(m);
+      frames(m);
+      expect(moved(m, at), `run ${run}`).toEqual([]);
+    }
+  }
+}, 60_000);
+it('those whom a chat leads stand in the order in which they came, whoever is at work', () => {
+  const orders = [0, 5].map((works) => {
+    const s = shop();
+    const lead = chat(s.open(), 'Product texts');
+    const like = s.state.chats.find((c) => c.name === 'Checker')!;
+    s.state.chats = [...s.state.chats, ...Array.from({ length: 7 }, (_, i) => ({ ...like, id: `k${i}`, name: `Helper ${i}`, state: i === works ? ('working' as const) : ('idle' as const), step: null, createdAt: new Date(NOW - (30 - i) * 60_000).toISOString() }))];
+    s.chats = new ChatModel(s.state, s.transcripts, new Set(), NOW);
+    return (s.open().byId.get(lead.id) as Chat).kids.map((c) => c.id);
+  });
+  expect(orders[0]!.length).toBe(9);
+  expect(orders[1]).toEqual(orders[0]);
+  expect(orders[0]!.filter((id) => id.startsWith('k'))).toEqual(['k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6']);
+});
+it('tasks without a chat on the map get their places as well, and then it has opened', () => {
+  const s = shop();
+  s.state.chats = [];
+  s.chats = new ChatModel(s.state, s.transcripts, new Set(), NOW);
+  const m = newModel(values, measure, NOW);
+  s.show(m);
+  sized(m, 2054, 969);
+  settle(m);
+  frames(m);
+  expect(opens(m)).toBe(false);
+  expect(Object.keys(toTell(m)!.names!)).toEqual(['t0', 't1', 't2']);
+});
+it('a short question is no chat under the name of a task, as in the head of the map', () => {
+  const s = shop();
+  const like = s.state.chats.find((c) => c.name === 'Checker')!;
+  const ask = (id: string) => ({ ...like, id, name: 'One question', found: 'command' as const });
+  s.state.chats = [...s.state.chats, ask('q1')];
+  s.chats = new ChatModel(s.state, s.transcripts, new Set(), NOW);
+  const one = s.open();
+  expect(countOf(one, isle(one, 't1')).text).toBe('4 chats, 2 at work');
+  s.state.chats = [...s.state.chats, ask('q2')];
+  s.chats = new ChatModel(s.state, s.transcripts, new Set(), NOW);
+  const two = s.open();
+  expect(countOf(two, isle(two, 't1')).text).toBe('4 chats, 2 at work');
+});
+it('a drag ends with what he holds, also over a tab, and when nothing is known any more', () => {
+  for (const ends of ['chat', 'task', 'offline'] as const) {
+    const s = shop();
+    const m = s.open();
+    const c = chat(m, 'Servers at night');
+    byHand(m);
+    grab(m, ends === 'task' ? `${BUNCH}t2` : c.id);
+    m.held!.over = 't1';
+    if (ends === 'chat') s.state.chats = s.state.chats.filter((q) => q.id !== c.id);
+    if (ends === 'task') removeGroup(s.project, s.tasks, 't2');
+    s.chats = new ChatModel(s.state, s.transcripts, new Set(), NOW);
+    s.show(m, NOW, ends === 'offline');
+    expect(m.held, ends).toBeNull();
+    frames(m, 2);
+    paint1(m);
+  }
+});
 it('"Tidy up" places all of them anew, and taking it back brings every place back', () => {
   const s = shop();
   const m = s.open();
@@ -318,6 +398,52 @@ it('a press on a task brings it whole into the window, nobody changes place, and
     expect(m.chats.every((c) => c.vis === 1)).toBe(true);
     expect(moved(m, was)).toEqual([]);
   }
+});
+it('the way back leads to that view also when he had pressed a word at the edge and somebody came or a task went meanwhile', () => {
+  for (const news of ['comes', 'goes']) {
+    const s = shop();
+    const m = s.open();
+    byHand(m);
+    m.tx -= 1500;
+    frames(m);
+    slideTo(m, 'left');
+    frames(m);
+    const before = lookOf(m);
+    toTask(m, isle(m, 't1'));
+    frames(m);
+    if (news === 'comes') s.state.chats = [...s.state.chats, { ...s.state.chats.find((c) => c.name === 'Bill of November')!, id: 'new', name: 'New one' }];
+    else removeGroup(s.project, s.tasks, 't2');
+    s.chats = new ChatModel(s.state, s.transcripts, new Set(), NOW);
+    s.show(m);
+    frames(m);
+    s.keep(m);
+    fromTask(m);
+    frames(m);
+    expect(lookOf(m), news).toEqual(before);
+  }
+});
+it('where its buttons cannot stand, a card says what it asks and has no empty room; nobody moves for that', () => {
+  const m = shop().open(2054, 1200);
+  const gift = chat(m, 'Gift card used twice');
+  Object.assign(gift, { askH: 118, askF: 42, inShort: 'Wants to run a command: npm run try-cards -- --two-pages' });
+  const drawn = (n = 200) => { for (let i = 0; i < n; i++) (frames(m, 1), paint1(m)); };
+  drawn();
+  const [near, was] = [gift.h!, stood(m)];
+  expect([allows(m, gift), gift.t.say]).toEqual([true, []]);
+  byHand(m);
+  const [k, x, y] = [m.k, (gift.x * m.k + m.tx), gift.y * m.k + m.ty];
+  for (const look of [[k * 0.7, m.VW / 2 - gift.x * k * 0.7, m.VH / 2 - gift.y * k * 0.7], [k, m.tx - x + 60, m.ty], [k, m.tx, m.ty - y + 20], [k, m.tx, m.ty - y + m.VH - 90]] as const) {
+    [m.k, m.tx, m.ty] = look;
+    drawn();
+    expect(allows(m, gift)).toBe(false);
+    expect(allows(m, gift)).toBe(false);
+    expect(gift.t.say.join(' ')).toContain('npm run try-cards');
+    expect(gift.h!).toBeLessThan(near - 60);
+    expect(moved(m, was)).toEqual([]);
+  }
+  [m.k, m.tx, m.ty] = [k, m.VW / 2 - gift.x * k, m.VH / 2 - gift.y * k];
+  drawn();
+  expect([allows(m, gift), Math.round(gift.h!)]).toEqual([true, Math.round(near)]);
 });
 it('who is hidden cannot be pressed, and Allow is there only once its card is whole again', () => {
   const m = shop().open(2054, 1200);
