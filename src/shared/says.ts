@@ -306,11 +306,12 @@ export function failedSince<A extends { state: string; endedAt: IsoTime | null }
 }
 
 // Those that failed since the user's last order to one of these chats, the chats of a task: that they are of an earlier work after a
-// restart, that another chat wrote since, and that he looked, ran a command or stopped a turn there takes none of them away.
-export function failedSinceOrder<A extends { state: string; endedAt: IsoTime | null }>(chats: readonly { agents?: readonly A[]; words?: Pick<ChatWords, 'orderAt' | 'orderBy' | 'asked'> }[]): A[] {
+// restart, that another chat wrote since, and that he looked, ran a command or stopped a turn there takes none of them away. One that ended in
+// the very moment of the order is of the work before only if it began before it.
+export function failedSinceOrder<A extends Pick<ChatAgent, 'state' | 'startedAt' | 'wokenAt' | 'endedAt'>>(chats: readonly { agents?: readonly A[]; words?: Pick<ChatWords, 'orderAt' | 'orderBy' | 'asked'> }[]): A[] {
   const orders = chats.flatMap(({ words: w }) => [w?.orderBy === 'user' && w.orderAt, !w?.asked?.byChat && w?.asked?.at]);
   const last = Math.max(0, ...orders.map((at) => (at ? Date.parse(at) : 0)));
-  return chats.flatMap((c) => (c.agents ?? []).filter((a) => a.state === 'failed' && a.endedAt && Date.parse(a.endedAt) > last));
+  return chats.flatMap((c) => (c.agents ?? []).filter((a) => a.state === 'failed' && a.endedAt && (Date.parse(a.endedAt) > last || (Date.parse(a.endedAt) === last && Date.parse(a.wokenAt ?? a.startedAt) === last))));
 }
 
 // "41 agents: 1 failed, 38 at work, 2 done". '' for none, and when all of them ended before the chat's newest order.
