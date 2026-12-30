@@ -16,9 +16,9 @@ Write `codex.json` into `~/Library/Application Support/Orchestrator` (the folder
 
 ## What the app decides for you
 
-- **Git commits ask.** Codex keeps a repository's `.git` closed to the commands in its sandbox, also in the worktree of a task. The app leaves it so, because it is the safe choice. Each commit of an implementer is therefore a request to run outside the sandbox. In **Ask first** and **Accept edits** the request comes to you. In **Auto** it does not: OpenAI's reviewer model answers it.
+- **Git commits ask.** Codex keeps a repository's `.git` closed to the commands in its sandbox, also in the worktree of a branch. The app leaves it so, because it is the safe choice. Each commit of an implementer is therefore a request to run outside the sandbox. In **Ask first** and **Accept edits** the request comes to you. In **Auto** it does not: OpenAI's reviewer model answers it.
 - **A chat that is no implementer changes no files.** In **Auto** it asks nobody, and what its sandbox does not allow fails. Otherwise it can ask you to run a command outside the sandbox.
-- **Closed folders.** The app tells the sandbox to refuse the projects that are not open, the worktrees of their tasks, the app's data, the folders of Claude and Gemini, and the folder of each other account that has one of its own. `~/.grok` is not among them. This does not hold for a command that you, or OpenAI's reviewer in **Auto**, allow outside the sandbox.
+- **Closed folders.** The app tells the sandbox to refuse the projects that are not open, the worktrees of their branches, the app's data, the folders of Claude and Gemini, and the folder of each other account that has one of its own. `~/.grok` is not among them. This does not hold for a command that you, or OpenAI's reviewer in **Auto**, allow outside the sandbox.
 - **No automatic move** from one Codex account to another when a limit is reached. You can move a chat yourself.
 - **Only the subscription.** `OPENAI_API_KEY`, `CODEX_API_KEY` and `CODEX_ACCESS_TOKEN` are not passed to Codex chats, because with them a chat is paid by use.
 
@@ -80,7 +80,7 @@ Same chat. Answer **no** to each request, or the check says nothing.
 
 | Do | Look at |
 |---|---|
-| Open an implementer in a task of `cx-open`, in **Accept edits**. Send: `Write hello.txt, then commit it.` | The file comes without a question. The commit asks you. |
+| Open an implementer in a branch of `cx-open`, in **Accept edits**. Send: `Write hello.txt, then commit it.` | The file comes without a question. The commit asks you. |
 | **Answer no** | There is no commit: `git log` in the worktree shows only "first". |
 | Send `Commit it now.` and answer yes | The commit is there. |
 | Send `Run sleep 300.`, then press Stop. In a terminal: `pgrep -fl "sleep 300"` | The command is gone after a few seconds. |
