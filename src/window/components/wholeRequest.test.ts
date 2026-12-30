@@ -61,7 +61,7 @@ class El {
   removeAttribute() {}
   addEventListener() {}
   removeEventListener() {}
-  scrollIntoView() {}
+  scrollIntoView() { return Promise.resolve(); } // as in the Chromium of today
   contains(x: El) { return this.all().includes(x); }
   closest() { return this; }
   focus() {}
@@ -460,4 +460,13 @@ it.each(['the open chat', 'Home'])('%s: Build both gives the upper answer to thi
   row.props.onPointerDown!();
   await click(row);
   expect(went).toEqual([{ type: 'go_both', chatId: 'b-one', requestId: QUESTION, here: 'Dialog (Recommended)', there: 'Side panel' }]);
+});
+
+it('the question of Finish goes away again, on Cancel and with its answer', async () => {
+  const { Steps } = await import('../calm/task/End');
+  const show = (finishing: object) => act(async () => root.render(createElement(Steps, { trust: null, run: async () => null, t: { id: 't', status: 'open', worktreePath: '/shop' }, finishing } as never)));
+  await show({ asking: true });
+  expect(body.textContent).toContain('Finish this task?');
+  await show({ asking: false });
+  expect(body.textContent).toBe('');
 });

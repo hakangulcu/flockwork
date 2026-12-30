@@ -53,20 +53,33 @@ for (const account of ['Claude Work', 'Gemini'])
     expect(h.chat('Lead').agents).toBeUndefined();
   });
 
-it('knows after a restart too which agents failed since the last order of the user', async () => {
-  h = await startHarness();
+it('knows after a restart too which agents failed since the last order of the user, also in the moment of that order', async () => {
+  let now = Date.now(); // it stands still between the steps
+  h = await startHarness({ now: () => now });
   await h.setup({ Lead: 'Claude Work' });
-  h.scripts.set('Lead', (text, ctx) => {
+  const work: Parameters<Harness['scripts']['set']>[1] = (text, ctx) => {
     if (!text.includes('Start')) return 'done';
-    ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c', name: 'Agent', input: { description: 'Read the module', subagent_type: 'Explore' }, subagentOf: null } });
-    for (const status of ['started', 'failed'] as const) ctx.emit({ type: 'item', item: { type: 'subagent', callId: 'c', status, description: '', agentId: 'a' } });
+    const id = text;
+    ctx.emit({ type: 'item', item: { type: 'tool_call', callId: id, name: 'Agent', input: { description: 'Read the module', subagent_type: 'Explore' }, subagentOf: null } });
+    ctx.emit({ type: 'item', item: { type: 'subagent', callId: id, status: 'started', description: '', agentId: id } });
+    if (text.includes('slow')) now += 1_000;
+    ctx.emit({ type: 'item', item: { type: 'subagent', callId: id, status: 'failed', description: '', agentId: id } });
     return 'done';
-  });
+  };
+  h.scripts.set('Lead', work);
   const failed = () => failedSinceOrder([h!.chat('Lead')]).map((a) => a.name);
   await turn('Start one');
-  expect(failed()).toEqual(['Read the module']);
+  expect(failed()).toEqual(['Read the module']); // it began with that order
   await h.close(true);
-  h = await startHarness({ dataDir: h.dataDir });
+  h = await startHarness({ dataDir: h.dataDir, now: () => now });
+  h.scripts.set('Lead', work);
+  expect(failed()).toEqual(['Read the module']);
+  now += 1_000;
+  await turn('Read the module again');
+  expect(failed()).toEqual([]);
+  // One that began before the order and failed in its moment is of the work before.
+  now += 1_000;
+  await turn('Start a slow one');
   expect(failed()).toEqual(['Read the module']);
   await turn('Read the module again');
   expect(failed()).toEqual([]);
