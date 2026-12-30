@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { TABS, chatsOf, isOn, isSmall, isThere, meet, onIsle } from './focus';
-import { asIsle, emptyBox, groundsOf, isShown, isleOf, nameGround, seatOf, type Isle } from './free';
+import { asIsle, emptyBox, groundsOf, isShown, isleOf, nameBox, nameGround, seatOf, type Isle } from './free';
 import { bounds, layout } from './layout';
 import { SIDE, isBare, isCut, isWhole, low, needingAt, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
 import type { OnMap } from '../../../heard';
@@ -726,13 +726,22 @@ function withItsChat(m: Model, a: Agent, covered: number): void {
   const [x, y] = [a.x - c.x + c.X, a.y - c.y + c.Y];
   const k = m.auto ? wanted(m)[0] : (m.aim?.[0] ?? m.k);
   const [x0, x1] = [Math.min(c.X - H, x - ITS_NAME / k), Math.max(c.X + H, x + ITS_NAME / k)];
-  if ((x1 - x0) * k > m.VW - covered - 2 * EDGE) return reveal(m, c.X, c.Y, H, covered, h);
+  if ((x1 - x0) * k > m.VW - covered - 2 * EDGE) return void reveal(m, c.X, c.Y, H, covered, h);
   const long = Math.max(2 * h, (low(m) - 92 - m.top.bottom - ROOF) / k);
   const [y0, y1] = [Math.max(Math.min(c.Y - h, y - 24), c.Y + h - long), Math.min(Math.max(c.Y + h, y + 24), c.Y - h + long)];
   reveal(m, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, covered, (y1 - y0) / 2);
 }
 // How high a card is where it comes to stand: there its buttons have room.
 const withButtons = (c: Chat): number => (c.mute ? c.tall : (c.h ?? 0));
+// Where the map moves for a card it takes the name of its task along, when both have room.
+function withItsName(m: Model, c: Chat, covered: number): void {
+  const t = isleOf(m, c);
+  if (!t) return;
+  const [k, h] = [m.aim![0], withButtons(c) / 2];
+  const [x0, y0, x1, y1] = around([[c.X - half(m), c.Y - h, c.X + half(m), c.Y + h], nameBox(m, t, { x: t.him.X, y: t.him.Y }, Math.min(1, k))]);
+  if ((x1 - x0) * k > m.VW - covered - 2 * EDGE || (y1 - y0) * k > low(m) - 92 - m.top.bottom - ROOF) return;
+  reveal(m, (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, covered, (y1 - y0) / 2);
+}
 function follow(m: Model): void {
   const { id, covered } = m.shows!;
   if (!m.moving) m.shows = null;
@@ -742,7 +751,7 @@ function follow(m: Model): void {
   if (o?.is === 'agent' && !o.listed) withItsChat(m, o, covered);
   else if (o) {
     const c = o.is === 'agent' ? o.chat : o; // it stands in the list under the card
-    reveal(m, c.X, c.Y, half(m), covered, withButtons(c) / 2);
+    if (reveal(m, c.X, c.Y, half(m), covered, withButtons(c) / 2)) withItsName(m, c, covered);
   }
   else if (job) reveal(m, job.X, job.Y + ((DOWN - UP) / 2) * m.Z, half(m), covered, ((UP + DOWN) / 2) * m.Z);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
@@ -770,10 +779,10 @@ function fill(m: Model, at: Look): boolean {
   follow(m);
   return !m.auto;
 }
-// wide, high: half of its width and height on the map.
-function reveal(m: Model, x: number, y: number, wide: number, covered: number, high = 0): void {
+// wide, high: half of its width and height on the map. Says true when the map moves for it.
+function reveal(m: Model, x: number, y: number, wide: number, covered: number, high = 0): boolean {
   const room = m.VW - covered;
-  if (room < 100) return; // the side has the whole window
+  if (room < 100) return false; // the side has the whole window
   const [k, tx, ty] = m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]);
   const [sx, sy, w] = [x * k + tx, y * k + ty, wide * k];
   // One that is wider than the room shows its left end, where its name begins.
@@ -781,11 +790,12 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
   const least = high * k + (isCut(m) || sx + dx - w < m.top.right + 14 ? m.top.bottom + ROOF : 20 + (m.isles ? TABS : 0));
   const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, low(m) - Math.max(90, high * k + 92)) - sy);
-  if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
+  if (Math.abs(dx) + Math.abs(dy) < 0.5) return false;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
   m.chosen = rests(m);
   m.auto = false;
   m.aim = [k, tx + dx, ty + dy];
+  return true;
 }
 export function unreveal(m: Model): void {
   m.shows = null;
