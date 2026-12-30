@@ -1686,3 +1686,45 @@ it('keeps a point and a warning in the same words as one matter, which takes the
   expect(l!.findings).toMatchObject([{ kind: 'open', loud: true, text: 'the mail names only one card.' }]);
   expect(untoldIn(l!.points, l!.findings).his.map((p) => p.text)).not.toContain('the mail names only one card.');
 });
+
+it('takes no loud point away with a quiet one that has its words in it', async () => {
+  await setup();
+  gives = () => ({ text: '{"unheard": []}', usage });
+  finds = () => ({ text: '{"silent": []}', usage });
+  hears = answers({ 1: { stop: true }, 2: {} });
+  await turn((ctx) => (agent(ctx, 'refund-cards', 'Left out: the mail names only one card.\nDecided alone: I asked nobody whether the mail names only one card.'), says(ctx, 'refund-cards is ready.')));
+  await looked();
+  const [l] = looks();
+  expect(untoldIn(l!.points, l!.findings).his).toHaveLength(1); // it says more than the loud one
+  await window({ type: 'branch_look_known', look: l!.id, finding: l!.points!.list.map((p) => p.id), on: true });
+  expect(looks()[0]!.points!.list.map((p) => !!p.did)).toEqual([true]);
+  expect(looks()[0]!.findings).toMatchObject([{ text: 'the mail names only one card.', loud: true }]);
+  expect(looks()[0]!.findings[0]!.did).toBeUndefined();
+  // Nor in the look at the next push.
+  shift = 10_000;
+  hears = answers({ 1: { stop: true } });
+  await turn((ctx) => (push(ctx, commit('refund-cards', 'export const two = 2;\n'), 'refund-cards'), says(ctx, 'One more.')), 'Go on');
+  await looked(2);
+  expect(looks()[0]!.findings).toMatchObject([{ text: 'the mail names only one card.', loud: true }]);
+  expect(looks()[0]!.findings[0]!.did).toBeUndefined();
+});
+
+it('waits while the chat stands in the middle of its turn and asks the user something, but no longer than ten minutes', async () => {
+  await setup();
+  let goOn = () => {};
+  h.scripts.set('Lead', async (_p, ctx) => {
+    agent(ctx, 'refund-cards');
+    ctx.emit(item({ type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: 'npm test' } }));
+    await new Promise<void>((r) => (goOn = r));
+    says(ctx, 'The refund was never tried with a real card.');
+    return 'ok';
+  });
+  const sent = h.cmd({ type: 'send', chatId: h.chat('Lead').id, text: 'Build the refunds' });
+  await h.waitFor(() => h.chat('Lead').state === 'needs_permission', 'the question');
+  await quiet();
+  expect(changes).toHaveLength(0);
+  shift = 11 * 60_000;
+  await looked();
+  goOn();
+  await sent;
+});

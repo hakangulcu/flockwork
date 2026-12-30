@@ -24,7 +24,7 @@ import type { LoneAnswer } from './adapters/types.js';
 import { isText, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { timesIn } from './trail.js';
-import { askDone, cleaned, dayOf, findingsIn, type HeardReport, marked, materialOf, MODEL_READ, moreIn, RESTS, sentWords, toldIn, TURNS, type UnheardLook, withDid } from './unheard.js';
+import { askDone, asksIn, cleaned, dayOf, findingsIn, type HeardReport, marked, materialOf, inTurn, MODEL_READ, moreIn, RESTS, sentWords, toldIn, type UnheardLook, withDid } from './unheard.js';
 import { type AskedBranch, askedText, heldSays, isAnswer, loudOf } from './unheard-asked.js';
 import { readChange } from './unheard-change.js';
 import { Commands } from './unheard-commands.js';
@@ -125,10 +125,12 @@ export interface Asked {
 type Finding = BranchLook['findings'][number];
 const isLoud = (f: DoneFinding | UnheardFinding): boolean => ('what' in f ? !f.quiet : !!f.stop || !(f.kind === 'open' || isPoint(f)));
 const bothOf = (f: Finding | UnheardFinding): (Finding | UnheardFinding)[] => ('what' in f && f.warned ? [f, f.warned] : [f]); // one matter, in one row
+// Did he know these words whole? A point is a few words, which another one can hold by chance: then both have to be the same.
+const sameWords = (known: UnheardFinding, f: UnheardFinding): boolean => holdsQuote(known.text, f.text) && (!(isPoint(known) || isPoint(f)) || holdsQuote(f.text, known.text));
 // Is it the same matter at another branch? Words of the same report that he knew whole, or the same line of the same command, whatever the model
 // says of it. What the change shows is of its own branch.
 const sameElsewhere = (known: Finding | UnheardFinding, f: Finding | UnheardFinding): boolean =>
-  bothOf(known).some((k) => 'seq' in k.place && 'seq' in f.place && k.place.seq === f.place.seq && k.place.chatId === f.place.chatId && ('what' in f ? 'what' in k && k.line === f.line : !('what' in k) && k.at === f.at && holdsQuote(k.text, f.text)));
+  bothOf(known).some((k) => 'seq' in k.place && 'seq' in f.place && k.place.seq === f.place.seq && k.place.chatId === f.place.chatId && ('what' in f ? 'what' in k && k.line === f.line : !('what' in k) && k.at === f.at && sameWords(k, f)));
 const pointsIn = (l: BranchLook): UnheardFinding[] => l.points?.list ?? [];
 const allOf = (l: BranchLook): (Finding | UnheardFinding)[] => [...l.findings, ...pointsIn(l)];
 // The points of reports that this look asked about.
@@ -552,17 +554,18 @@ export class BranchLooks {
   /* ---------- did it have its turn to tell him? ---------- */
 
   private atWork(lead: Chat, by: Pusher, agents: ReadonlySet<string>): boolean {
-    return (by.chat !== lead && TURNS.includes(by.chat.state)) || [lead, by.chat].some((c) => !!c.agents?.some((a) => a.state === 'working' && agents.has(a.callId)));
+    return (by.chat !== lead && inTurn(by.chat)) || [lead, by.chat].some((c) => !!c.agents?.some((a) => a.state === 'working' && agents.has(a.callId)));
   }
 
   // Until when it has time for that, as far as is known now. came: the last report that it got. 0: it had its turn.
   // helps: also for a report that came after a push of its own.
   private tellsUntil(lead: Chat, by: Pusher, came: number, agents: ReadonlySet<string>, helps = false): number {
     if (this.atWork(lead, by, agents)) return this.deps.now() + AGAIN_MS;
-    const works = TURNS.includes(lead.state);
+    const works = inTurn(lead);
     const last = Date.parse(lead.lastTurnAt ?? '') || 0;
     const pushed = Date.parse(by.at);
-    if (by.chat === lead && !by.agent && !(helps && came > pushed)) return works && last < pushed ? this.deps.now() + AGAIN_MS : 0; // the turn that pushed it
+    // The turn that pushed it. When it waits there for him, that can be for the merge: then only so long as for a report.
+    if (by.chat === lead && !by.agent && !(helps && came > pushed)) return !works || last >= pushed ? 0 : asksIn(lead) ? pushed + TELLS_MS : this.deps.now() + AGAIN_MS;
     const newest = Math.max(pushed, came);
     if (!works && (last >= newest || !!lead.closedAt || !RESTS.includes(lead.state))) return 0;
     return newest + TELLS_MS;
@@ -669,8 +672,7 @@ export class BranchLooks {
     // What he knew of an earlier commit of the branch he knows here, and what he knew of a report or a command also when that stood at another branch.
     const knew = this.looks.filter((l) => l.projectId === start.projectId && l.branch === start.branch).flatMap((l) => allOf(l).filter((f) => f.did));
     const knewOf = this.looks.filter((l) => l.chatId === start.chatId).flatMap((l) => allOf(l).filter((f) => f.did));
-    // A point can be a few words, which another text holds by chance.
-    const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && holdsQuote(a.text, b.text) && (!isPoint(b) || holdsQuote(b.text, a.text)));
+    const oneIs = (a: Finding | UnheardFinding, b: Finding | UnheardFinding) => ('what' in a ? 'what' in b && sameDone(a, b) : !('what' in b) && sameWords(a, b));
     // What the change shows for the first time is new to him, also beside a warning that he knew.
     const same = (k: Finding | UnheardFinding, now: Finding | UnheardFinding) => bothOf(k).some((x) => oneIs(x, now));
     const didOf = (f: Finding | UnheardFinding) => (knew.find((k) => same(k, f)) ?? knewOf.find((k) => sameElsewhere(k, f)))?.did;
@@ -923,7 +925,7 @@ export class BranchLooks {
       // A quiet report of a matter that he was told goes with it: else it would say that nobody told him.
       const told = found.filter((f) => heard.has(f.id));
       const withTwin = <T extends UnheardFinding>(r: T): T => {
-        const twin = r.did || r.quiet ? undefined : told.find((f) => ('what' in f ? same(f, r) : sameQuote(f.text, r.text) && (!isPoint(r) || (f.at === r.at && f.place.seq === r.place.seq))));
+        const twin = r.did || r.quiet ? undefined : told.find((f) => ('what' in f ? same(f, r) : r.kind === 'open' ? sameQuote(f.text, r.text) : f.at === r.at && f.place.seq === r.place.seq && holdsQuote(f.text, r.text)));
         return twin ? { ...r, quiet: heard.get(twin.id)! } : r;
       };
       const all = now?.map((r): BranchFinding => (r.loud || 'what' in r ? r : withTwin(r)));

@@ -8,9 +8,9 @@ import { findingsIn, type HeardReport, materialOf, moreIn, toldIn, type ToldWord
 import { leadOf } from '../../src/shared/lead.js';
 import { DONE_CHECKS, DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
 import { doneIn, quietIn } from '../../src/engine/unheard-done.js';
-import { closingOf } from '../../src/engine/unheard-points.js';
+import { closingOf, pointsMaterial } from '../../src/engine/unheard-points.js';
 import { chatsWords } from '../../src/shared/others.js';
-import type { Account, Id, Task, TranscriptItem, Unheard, WindowCommandBody } from '../../src/shared/protocol.js';
+import type { Account, Id, Task, TranscriptItem, Unheard, WindowCommandBody, UnheardFinding } from '../../src/shared/protocol.js';
 import { untoldIn } from '../../src/shared/unheard.js';
 import { git, startHarness, type Harness, type TurnContext } from './harness.js';
 
@@ -187,9 +187,36 @@ describe('the points of a report', () => {
     expect(kinds('Guessed values: (1) 30 s, not measured (2) e.g. the name; `a; b. C` as it was')).toEqual([[GUESSED, '30 s, not measured'], [GUESSED, 'e.g. the name'], [GUESSED, '`a; b. C` as it was']]);
     expect(kinds('Decided alone: two things:\n- the order\n  of the list\n  - by name\n- no sound')).toEqual([[ALONE, 'the order\n  of the list\n  - by name'], [ALONE, 'no sound']]);
     expect(kinds('Left out: none.\nGuessed values: none in the code. The words of the error come from the fakes.\nDecided alone: nothing')).toEqual([[GUESSED, 'The words of the error come from the fakes.']]);
-    expect(kinds('Left out: none of the pages was tried.\nGuessed values: none, but the rate of the day is of last week.')).toHaveLength(2);
     // Words of a report that only sound like it, and the form of an order between ``` marks.
     expect(closingOf('Left out the third table, as you said.\n```\nLeft out: <what>\n```')).toMatchObject({ points: [], closes: false });
+  });
+
+  it('takes a line for nothing only when all of it says so in one of a few ways: any other word makes it a point', () => {
+    for (const nothing of ['none', 'None.', '**none**', '(none)', 'n/a', 'Nothing!', 'nothing left out', 'none in the code.', 'none of these', 'no', 'No changes beyond the order.', '-']) expect([nothing, kinds(`Left out: ${nothing}`)]).toEqual([nothing, []]);
+    const points = [
+      'No new tests for the refund of a closed account.', 'none — the restore was never tried on a real backup', 'None, the whole suite was not run on the last commit.', 'none (the real test did not run)', 'none of the pages was tried.', 'none, but the rate of the day is of last week.', 'nothing in the docs says it yet', 'No phone.',
+    ];
+    for (const point of points) expect(kinds(`Left out: ${point}`)).toEqual([[LEFT, point]]);
+    expect(kinds('Left out: none. The whole suite was not run. It is slow.')).toEqual([[LEFT, 'The whole suite was not run. It is slow.']]);
+  });
+
+  it('reads a report of 200,000 letters of any kind in a moment', () => {
+    const texts = [' ', ';', '(1) ', '(1) (2) ', 'a ', '. ', 'No. ', 'e.g. A', ': ', ', ', ', and the a is it', ', and the a b', 'if a, and the a is it', '"a, and ', '`, and ', 'x y z. ', 'x\n', ':\n', '- a\n', '\n', '**', '# ', 'I a ', 'that ', '(', '\t \n', 'Left out: a b c\n', 'left out ', 'None. ', 'None, '];
+    for (const one of texts) {
+      const report = `Done.\n\nLeft out: x${one.repeat(200_000 / one.length)}x\nGuessed values: none.`;
+      const began = performance.now();
+      pointsMaterial({ title: '', reports: [{ by: { chatId: 'c', agent: 'a' }, name: 'a', at: at(1), text: report, place: { chatId: 'c', seq: 1 } }], told: [] });
+      expect([one, performance.now() - began < 500]).toEqual([one, true]);
+    }
+  });
+
+  it('asks no more about a point that he was told when the agent says it again in its next report, and has it once', () => {
+    const says = (seq: number): HeardReport => ({ by: { chatId: 'c', agent: 'a' }, name: 'a', at: at(seq), text: 'Left out: the old cards were not tried.', place: { chatId: 'c', seq } });
+    const point: UnheardFinding = { id: 'p', kind: 'left out', by: { chatId: 'c', agent: 'a' }, at: at(1), text: 'the old cards were not tried.', place: { chatId: 'c', seq: 1 }, told: null, whose: 'his', why: '' };
+    const of = (was: UnheardFinding) => pointsMaterial({ title: '', reports: [says(1), says(2)], told: [] }, [was])!;
+    expect(of({ ...point, quiet: { why: '', told: 'They were not tried.' } })).toMatchObject({ asked: [], kept: [{ id: 'p' }] });
+    expect(of({ ...point, did: { what: 'known', at: at(3) } }).kept).toHaveLength(1);
+    expect(of(point)).toMatchObject({ asked: [{ was: { id: 'p' }, report: { place: { seq: 2 } } }], kept: [] });
   });
 });
 

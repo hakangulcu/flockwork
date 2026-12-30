@@ -4,7 +4,7 @@
 // whom it concerns and whether it is worth a stop. A report without such lines is no fault: then the model names what stands in it. Pure.
 import { randomUUID } from 'node:crypto';
 import type { IsoTime, PointKind, ReportPoints, UnheardFinding } from '../shared/protocol.js';
-import { holdsQuote, sameQuote } from '../shared/quote.js';
+import { sameQuote, words as flat } from '../shared/quote.js';
 import { cutTo } from '../shared/text.js';
 import { isMap, isNumber, isText } from './saved.js';
 import { DOUBT, inside } from './unheard-done.js';
@@ -40,7 +40,7 @@ const FENCE = /^\s*(?:```|~~~)/;
 
 interface Item {
   kind: PointKind;
-  text: string;
+  lines: string[];
   own: boolean; // it stands behind the label itself
   indent: number;
 }
@@ -58,7 +58,7 @@ export function closingOf(report: string): Closing {
       const kind = LABELS.find(([of]) => of.test(head[1]!))![1];
       now = { kind, item: null };
       closes = true;
-      if (head[2]!.trim()) add({ kind, text: head[2]!, own: true, indent: -1 });
+      if (head[2]!.trim()) add({ kind, lines: [head[2]!], own: true, indent: -1 });
       blank = false;
       continue;
     }
@@ -69,19 +69,19 @@ export function closingOf(report: string): Closing {
         continue;
       }
       const li = ITEM.exec(line);
-      const waits = !item || (item.own && /:\s*$/.test(item.text)); // for its list
+      const waits = !item || (item.own && item.lines.at(-1)!.trimEnd().endsWith(':')); // for its list
       if (li && item && !item.own && li[1]!.length > item.indent) {
-        item.text += `\n${line}`;
+        item.lines.push(line);
         blank = false;
         continue;
       }
       if (li && (waits || !blank || !item.own)) {
-        add({ kind, text: line.slice(li[0].length), own: false, indent: li[1]!.length });
+        add({ kind, lines: [line.slice(li[0].length)], own: false, indent: li[1]!.length });
         continue;
       }
       if (!li && !OTHER.test(line) && (!item || !blank)) {
-        if (item) item.text += `\n${line}`;
-        else add({ kind, text: line.trim(), own: false, indent: 0 });
+        if (item) item.lines.push(line);
+        else add({ kind, lines: [line.trim()], own: false, indent: 0 });
         continue;
       }
     }
@@ -89,7 +89,7 @@ export function closingOf(report: string): Closing {
     rest.push(line);
   }
   const points = items.flatMap((x, i) => {
-    const said = numbered(x.text).flatMap(pointsIn);
+    const said = numbered(x.lines.join('\n')).flatMap(pointsIn);
     // "Two things:" says nothing beside the list that it begins.
     if (x.own && said.length && /:$/.test(said.at(-1)!) && items[i + 1]?.kind === x.kind && !items[i + 1]!.own) said.pop();
     return said.map((text) => ({ kind: x.kind, text }));
@@ -97,10 +97,22 @@ export function closingOf(report: string): Closing {
   return { points, rest: rest.join('\n').trim(), closes };
 }
 
-const numbered = (text: string): string[] => (/\(1\)[\s\S]*\(2\)/.test(text) ? text.split(/\s*\(\d\)\s+/) : [text]);
+// A report can be of any length and any kind, and the engine does nothing else while it is read: no pattern here may go over the same letters again
+// and again, and what stands around one place is looked at only so far.
+const NEAR = 1_000;
+const numbered = (text: string): string[] => ((one) => (one >= 0 && text.indexOf('(2)', one) > 0 ? text.split(/\(\d\)\s+/) : [text]))(text.indexOf('(1)'));
 
-// "none", with or without a word on where, but not "none of the pages was tried" and not "none, but …".
-const NOTHING = /^(?:none|n\/a|no|nothing)(?:$|\s*[.,;:!(–—-]|\s+(?:else|more|new|known|of (?:the order|it|them)(?=\W*$)|left|open|guessed|unfinished|that i know|in (?:the|my|this)|to (?:say|report|add|decide)|beyond)\b)(?![\s\S]*\b(?:but|except|apart from)\b)[\s\S]{0,60}$/i;
+// A line is nothing only when all of it says so, in one of these ways. Whatever else stands there is a point: one too many costs a row, and one
+// that is lost here nobody hears of.
+const NOTHING = new RegExp(
+  `^[\\s*_("'“]*(?:${[
+    'no|n/a|not applicable',
+    '(?:none|nothing)(?: (?:else|more|new|known|open|guessed|unfinished|left|left out|left open|left undone|to (?:say|report|add|decide)|that i know(?: of)?|at all|here))?',
+    '(?:none|nothing) (?:of (?:these|them|it)|(?:beyond|of) the order|in (?:the|my|this) (?:code|order|change|report|work|docs|tests|product|project|repository|app))',
+    'no (?:changes?|additions?) beyond the order|no (?:guessed|stand-in|stand-in or guessed) values|no (?:open points|stand-ins|guesses)',
+  ].join('|')})[\\s*_)"'”.!]*$`,
+  'i',
+);
 // Words that only point back belong to the sentence before.
 const DOES = "(?:is|are|was|were|has|have|had|does|do|did|can|cannot|could|will|would|may|might|must|should|means?|needs?|stays?|stands?|says?|shows?|comes?|goes|makes?|holds?|keeps?|costs?|takes?|gives?|works?|happens?|only|also|now|all|both|too|isn't|wasn't|doesn't|didn't|can't|won't)";
 const BACK = new RegExp(`^(?:it|they|there|so|you|its|their|now|say if)\\b|^(?:that|this|these|those)\\s+${DOES}\\b|^(?:that|this)\\s+\\w+s\\b|^I (?:think|mean|would|can|could|recommend|suggest|expect|ask)\\b|^I\\b.*(?:\\b(?:it|them|there|this|these|those)\\b|\\bthat[.,;)])`, 'is');
@@ -113,9 +125,12 @@ const wordsOf = (text: string): number => text.match(/[\p{L}\p{N}_]+/gu)?.length
 function pointsIn(text: string): string[] {
   const out: { from: number; to: number; nothing: boolean }[] = [];
   let [from, tick, quote, deep] = [0, false, false, 0];
+  let comma = -1; // the first one behind `from`
   const end = (to: number) => {
     const piece = text.slice(from, to);
-    const [a, b] = [from + piece.length - piece.trimStart().length, from + piece.replace(/[\s;]+$/, '').length];
+    let long = piece.trimEnd().length;
+    while (piece[long - 1] === ';') long = piece.slice(0, long - 1).trimEnd().length;
+    const [a, b] = [from + piece.length - piece.trimStart().length, from + long];
     from = to;
     if (b <= a || !/[\p{L}\p{N}]/u.test(text.slice(a, b))) return;
     const words = text.slice(a, b);
@@ -136,12 +151,14 @@ function pointsIn(text: string): string[] {
     const next = /^\s*(.?)/su.exec(text.slice(i + 1, i + 12))![1]!;
     const space = i + 1 === text.length || /\s/.test(text[i + 1]!);
     const over = '.!?'.includes(c) ? !quote : /["”]/.test(c) && !quote && /[.!?]/.test(text[i - 1] ?? '') && /\p{Lu}/u.test(next);
-    if (over && space && !/\p{Ll}/u.test(next) && !SHORT.test(text.slice(from, i + 1))) end(i + 1);
+    if (over && space && !/\p{Ll}/u.test(next) && !SHORT.test(text.slice(Math.max(from, i - 12), i + 1))) end(i + 1);
     else if (quote) continue;
     else if (c === ';') end(i + 1);
-    else if (c === ',' && isBoth(text.slice(from, i), text.slice(i + 1))) {
+    else if (c === ',') {
+      if (comma < from) comma = text.indexOf(',', from);
+      if (!isBoth(text.slice(Math.max(from, i - NEAR), i), text.slice(i + 1, i + NEAR)) || (comma === i && IF.test(text.slice(from, from + 40)))) continue;
       end(i);
-      from += /^,\s+and\s+/.exec(text.slice(i))![0].length;
+      from += /^,\s+and\s+/.exec(text.slice(i, i + NEAR))![0].length;
       i = from - 1;
     }
   }
@@ -152,10 +169,8 @@ function pointsIn(text: string): string[] {
 // Two whole sentences with ", and" between them: the second one begins with somebody or something of its own, and says what that does.
 const SECOND = new RegExp('^\\s+and\\s+(?:I|the|a|an|no|nobody|nothing|each|every|both|one|two|three|\\d+|`[^`\\n]+`|"[^"\\n]+"|“[^”\\n]+”|\\p{Lu}[\\w-]+)\\s(?:[^.;,\\s]+\\s){0,6}?(?:is|are|was|were|has|have|had|does|do|did|can|cannot|could|will|would|may|might|must|should|stays?|says?|shows?|keeps?|needs?|goes|gets?|takes?|stands?|comes?|tried|left|kept|made|took|added|changed)\\b', 'u');
 const FIRST = /\s(?:is|are|was|were|has|have|had|does|do|did|can|cannot|could|will|would|may|might|must|should|stays?|says?|shows?|keeps?|needs?|goes|gets?|takes?|stands?|comes?|\w{3,}ed|left|kept|made|took)\b/;
-const isBoth = (before: string, behind: string): boolean => {
-  if (!SECOND.test(behind) || !FIRST.test(before) || /\b(?:it|them|there|this|these|those)\b/i.test(behind.split(/[.;]/)[0]!)) return false;
-  return !/^\s*(?:if|when|while|because|although|as|since|where|unless|until)\b[^,]*$/i.test(before); // "If the list is long, and the …"
-};
+const isBoth = (before: string, behind: string): boolean => SECOND.test(behind) && FIRST.test(before) && !/\b(?:it|them|there|this|these|those)\b/i.test(behind.split(/[.;]/, 1)[0]!);
+const IF = /^\s*(?:if|when|while|because|although|as|since|where|unless|until)\b/i; // "If the list is long, and the …"
 
 /* ---------- the question ---------- */
 
@@ -184,8 +199,6 @@ export interface PointsMaterial {
 }
 
 export type Line = Pick<UnheardFinding, 'at' | 'text' | 'place'>; // of a report
-const isAt = (f: Line, { report: r, text }: Pick<Asked, 'report' | 'text'>): boolean => f.place.seq === r.place.seq && f.place.chatId === r.place.chatId && f.at === r.at && f.text === text;
-
 const keyOf = ({ at, place, text }: Line): string => `${at} ${place.chatId} ${place.seq} ${text}`;
 
 // What goes into it. was: the points that the look before of the same work has; those that he was told, or knows, are not asked about again.
@@ -197,16 +210,20 @@ export function pointsMaterial(m: { title: string; reports: readonly HeardReport
   const all: Asked[] = [];
   const kept: UnheardFinding[] = [];
   let elsewhere = 0;
-  // An agent says the same again in its next report: then the newest one counts.
-  const later = (x: Asked) => all.some((y) => y.kind === x.kind && y.report.name === x.report.name && y.report.by.chatId === x.report.by.chatId && y.report !== x.report && holdsQuote(y.text, x.text) && holdsQuote(x.text, y.text));
+  // An agent says the same again in its next report: then the newest one counts, and what he knows of the one before he knows of this one.
+  const wordsOfIt = (kind: string, by: UnheardFinding['by'], text: string) => `${by.chatId} ${by.agent ?? ''} ${kind} ${flat(text)}`;
+  const [wasAt, wasSaid] = [new Map(was.map((f) => [keyOf(f), f])), new Map(was.map((f) => [wordsOfIt(f.kind, f.by, f.text), f]))];
+  const there = new Set(others.map(keyOf));
+  const seen = new Set<string>();
   for (const { report, points } of read.toReversed()) {
     for (const p of points) {
-      const x: Asked = { report, ...p };
-      const old = was.find((f) => isAt(f, x));
-      if (later(x) || all.some((y) => y.report === report && y.text === x.text)) continue;
-      if (!old && others.some((f) => isAt(f, x))) elsewhere++;
+      const [key, said] = [keyOf({ at: report.at, place: report.place, text: p.text }), wordsOfIt(p.kind, report.by, p.text)];
+      if (seen.has(said) || seen.has(key)) continue;
+      seen.add(said).add(key);
+      const old = wasAt.get(key) ?? wasSaid.get(said);
+      if (!old && there.has(key)) elsewhere++;
       else if (old && (old.did || old.quiet?.told)) kept.push(old);
-      else all.push({ ...x, ...(old ? { was: old } : {}) });
+      else all.push({ report, ...p, ...(old ? { was: old } : {}) });
     }
   }
   // What the model itself named the last time, and he was not told then.
