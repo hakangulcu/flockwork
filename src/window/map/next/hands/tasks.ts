@@ -3,7 +3,8 @@
 import { OTHER, type Arrange } from '../../../../shared/arranged';
 import type { FreeAct, Id } from '../../../../shared/protocol';
 import { REM, type Spot } from '../../arrange';
-import { centreOf, isleBy, isleOf, nameNow, rootOf, seatOf, spotFor, titleOf, withKids, type Isle } from '../wings/free';
+import { centreOf, emptyBox, isleBy, isleOf, nameNow, rootOf, seatOf, spotFor, titleOf, withKids, type Isle } from '../wings/free';
+import { lookNow, sees } from '../wings/camera';
 import { half } from '../wings/paths';
 import type { Chat, Model } from '../wings/model';
 import { laidOut, planOf, highOf, type Held } from './places';
@@ -101,7 +102,7 @@ export function newTask(m: Model, ids: readonly Id[], id: Id, name: string, turn
   // Without a chat it is named first: there is room for that field too, or it would push others away while he writes.
   const { naming } = m;
   if (!roots.length) m.naming = { id, el: naming?.el as HTMLElement };
-  const seat = spotFor(m, isle, near);
+  const seat = spotFor(m, isle, near, roots.length ? undefined : (at) => sees(m, emptyBox(m, at, lookNow(m)[0])));
   m.naming = naming;
   const left = new Map<Isle, Chat[]>();
   for (const c of roots) left.set(isleOf(m, c)!, [...(left.get(isleOf(m, c)!) ?? []), c]);
