@@ -77,17 +77,21 @@ export function removeGroup(project: Project, tasks: readonly Task[], id: Id): T
     project.free = lean({ ...free, names: only(free?.names, (g) => g !== id), cards: only(free?.cards, (_, c) => c.of !== id), order: only(free?.order, (g) => g !== id), gone });
   }
   project.groups = project.groups!.filter((g) => g.id !== id);
+  if (!project.groups.length) unplace(project);
   if (project.inGroup) project.inGroup = only(project.inGroup, (_, g) => g !== id);
   return own;
 }
 
 export function tidy(project: Project, free = false): void {
-  if (free) {
-    if (project.free) project.free = lean({ ...project.free, names: {}, cards: {}, order: {} });
-    return;
-  }
+  if (free) return unplace(project);
   project.places = {};
   project.groups = project.groups?.map((g) => ({ ...g, at: null }));
+}
+
+// All places of the free map are forgotten: by Tidy up, and with the last group, or the chats in none kept theirs and the next first group
+// was placed around it, far away.
+function unplace(project: Project): void {
+  if (project.free) project.free = lean({ ...project.free, names: {}, cards: {}, order: {} });
 }
 
 // The chats of a task: the one for which its id stands on the map, and all of them.

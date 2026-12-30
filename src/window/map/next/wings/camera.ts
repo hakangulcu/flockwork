@@ -2,7 +2,7 @@
 // there. A small map is shown in a closer way before its words get small. The sentence at the top left stays free.
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
-import { TABS, chatsOf, isOn, isSmall, isThere, meet, onIsle } from './focus';
+import { TABS, chatsOf, isOn, isSmall, isThere, meet, onIsle, type OnTask } from './focus';
 import { asIsle, emptyBox, groundsOf, isShown, isleOf, nameBox, nameGround, seatOf, type Isle } from './free';
 import { bounds, layout } from './layout';
 import { SIDE, isBare, isCut, isWhole, low, needingAt, rests, rightOf, sameWay, those, type Edge, type Pressed } from './edge';
@@ -339,9 +339,11 @@ function namesAsFar(m: Model, lay: () => void): void {
     anew(m);
   }
 }
+const TABS_TAKE = 20; // px that the sentence goes down for the row of tabs (values.css: .wings-top)
 // The first task came, or the last one went, while he looks: all stand elsewhere, so all are measured and fitted as when the map opens.
 // Where he chose a view himself that stays.
 export function allElsewhere(m: Model): void {
+  m.top = { ...m.top, bottom: m.top.bottom + (m.isles ? TABS_TAKE : -TABS_TAKE) }; // the row of tabs comes, or goes, with this
   if (m.auto || m.fits || m.chosen) return refit(m, true);
   const look: Look = [m.k, m.tx, m.ty];
   m.auto = true;
@@ -879,7 +881,7 @@ export function toTask(m: Model, t: Isle): void {
     byHand(m); // while it shows who heard a sentence nobody goes
     return void ([m.aim, m.swift, m.moving] = [fitIt(around(groundsOf(m, t, seatOf(t)))), 0.9, true]);
   }
-  const back = m.on?.back ?? { look: at, rest: rests(m), fits: m.fits, window: windowOf(m) };
+  const { back } = m.on ?? seenNow(m);
   m.on = { id: t.id, back, at, box: [0, 0, 1, 1], window: windowOf(m), side: m.side, aside: false, news: '', next: '' };
   const box = meet(m, fitIt);
   byHand(m);
@@ -890,15 +892,34 @@ export function toTask(m: Model, t: Isle): void {
 // was the app that showed him all, and the window is another one since, all are fitted into it again. Says false when no task was alone.
 export function fromTask(m: Model): boolean {
   if (!m.on || m.heard) return false;
-  const { look, rest, fits, window } = m.on.back;
-  m.on = null;
+  goBack(m, { back: m.on.back, on: null });
+  return true;
+}
+// How he looks at the map now, and back to that.
+export interface Seen {
+  back: OnTask['back'];
+  on: OnTask | null;
+}
+export const seenNow = (m: Model): Seen => ({ back: { look: lookNow(m), rest: rests(m), fits: m.fits, window: windowOf(m) }, on: m.on });
+export function goBack(m: Model, { back, on }: Seen): void {
+  const { look, rest, fits, window } = back;
+  m.on = on;
   byHand(m);
   [m.swift, m.moving, m.chosen, m.fits] = [0.9, true, rest, fits];
   if ((rest || fits) && window !== windowOf(m)) {
     if (fits) refit(m, true);
     else [m.auto] = [true, settle(m, true)];
   } else m.aim = look;
-  return true;
+}
+// "Tidy up" on the free map, once the project has forgotten the places: all are placed anew and fitted in one movement. A task that is there
+// alone stays so, fitted anew, and from there all of them are fitted too: what he saw before is gone.
+export function allAnew(m: Model): void {
+  const { on } = m;
+  if (!on || m.heard) return fitTo(m, 'all');
+  layout(m);
+  const t = m.isles?.all.find((q) => q.id === on.id);
+  m.on = { ...on, back: { ...on.back, fits: true, window: '' } }; // another one: ⌘Z goes back to what this one knows
+  if (t) toTask(m, t);
 }
 // What is open belongs to another task than the one that is on: that one comes. Who stands beside the task as a small card is there already.
 export function bring(m: Model, id: string): void {

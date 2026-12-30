@@ -12,10 +12,10 @@ import { added } from '../hands/inNone';
 import { BUNCH, carry } from '../hands/places';
 import { droppedFree, intoTask, newTask } from '../hands/tasks';
 import { grab, release } from '../hands/view';
-import { allElsewhere, bring, byHand, fit, fitTo, fromTask, look, resized, sees, settle, show, slideTo, tick, toNew, toTask, zoomAt } from './camera';
+import { allAnew, allElsewhere, bring, byHand, fit, fitTo, fromTask, goBack, look, resized, seenNow, sees, settle, show, slideTo, tick, toNew, toTask, zoomAt } from './camera';
 import { canAnswer, outside } from './edge';
 import { isOn, isThereToPress, smallHigh, tabsOf } from './focus';
-import { areApart, countOf, emptyBox, groundsOf, isleOf, nameBox, remembered, seatOf, toTell, underName, type Isle } from './free';
+import { areApart, countOf, emptyBox, groundsOf, isleOf, nameBox, remembered, seatOf, toTell, underName, wouldTidy, type Isle } from './free';
 import { layout, sized } from './layout';
 import { paint, type Palette } from './paint';
 import { at as along, half, smallWay } from './paths';
@@ -45,7 +45,7 @@ function shop(which = 'usual') {
       const arranged = arrangedOf(s.chats, s.project, s.tasks);
       const [had, are] = [!!m.isles, m.chats.length];
       sync(m, { app: { ...s.state, projects: [s.project], tasks: s.tasks }, transcripts, project: s.project.id, arranged, offline, keeps: new Set(arranged.places.keys()) }, at);
-      if (are && had !== !!m.isles) allElsewhere(m); // as the window does it (index.tsx)
+      if (are && had !== !!m.isles) (allElsewhere(m), (m.top.bottom = m.isles ? 80 : 60)); // as the window does it (index.tsx), and it measures the sentence then
     },
     // A frame later the map has what the app placed by itself, as the window tells it to the engine.
     keep(m: Model) {
@@ -63,7 +63,7 @@ function shop(which = 'usual') {
       const m = newModel(values, measure, NOW);
       m.sorts = sorts;
       m.recalled = recalled;
-      m.top = { right: 460, bottom: 80 };
+      m.top = { right: 460, bottom: s.project.groups?.length ? 80 : 60 };
       s.show(m);
       sized(m, w, h);
       settle(m);
@@ -329,6 +329,23 @@ it('tasks that come while he looks stand as if the map had opened with them, all
   s.act(m, make());
   expect(lookOf(m)).toEqual(his);
 });
+it('after the last task went the next first one is placed as in a project that never had one', () => {
+  const [one, two] = [untasked(), untasked()];
+  const m = one.s.open(1067, 900);
+  one.s.act(m, one.make());
+  one.s.keep(m);
+  for (const { id } of one.s.project.groups!) removeGroup(one.s.project, one.s.tasks, id);
+  one.s.show(m);
+  frames(m);
+  const n = two.s.open(1067, 900);
+  for (const [s, on] of [[one.s, m], [two.s, n]] as const) {
+    s.act(on, { names: { refunds: 'Refunds' }, free: { said: true } });
+    s.keep(on);
+    frames(on);
+  }
+  const apart = (on: Model) => [isle(on, OTHER).him.X - isle(on, 'refunds').him.X, isle(on, OTHER).him.Y - isle(on, 'refunds').him.Y].map(Math.round);
+  expect(apart(m)).toEqual(apart(n));
+});
 // Whose name, or the button under it, lies between the cards of another task, which stand below each other as the app put them.
 const between = (m: Model) => m.isles!.all.flatMap((t) => {
   const column = t.roots.filter((c) => !m.places.has(c.id));
@@ -515,10 +532,91 @@ it('"Tidy up" places all of them anew, and taking it back brings every place bac
   frames(m);
   expect(moved(m, was)).toEqual([]);
 });
+it('"Tidy up" is there when it would change something, also where he moved nothing, and not once all stand as the app puts them', () => {
+  const tidied = (s: ReturnType<typeof shop>, m: Model): void => {
+    tidy(s.project, true);
+    s.show(m);
+    frames(m);
+    s.keep(m);
+    frames(m);
+  };
+  // All that the app itself just placed stand as it wants them, also when it was started again.
+  for (const which of ['usual', 'full']) for (const [w, h] of [[1067, 900], [2102, 1053]] as const) for (const first of ['sorted', 'by name']) {
+    const { s, make } = untasked(which);
+    const m = s.open(w, h);
+    if (first === 'by name') m.naming = { id: 'refunds', el: {} as HTMLElement }; // he writes it while they are placed
+    s.act(m, first === 'sorted' ? make() : { names: { refunds: 'Refunds' }, free: { said: true } });
+    s.keep(m);
+    m.naming = null;
+    m.isles!.news = true;
+    frames(m);
+    expect([which, w, first, wouldTidy(m), wouldTidy(s.open(w, h, remembered(m)))]).toEqual([which, w, first, false, false]);
+  }
+  for (const which of ['usual', 'full']) {
+    const s = shop(which);
+    const m = s.open(1067, 900);
+    const says = (when: string, would: boolean) => expect([which, when, wouldTidy(m)]).toEqual([which, when, would]);
+    says('opened', false);
+    // Seen in a large window, or when a task in the middle went, there is a hole.
+    sized(m, 2102, 1053);
+    resized(m);
+    frames(m);
+    says('large', true);
+    tidied(s, m);
+    says('tidied', false);
+    removeGroup(s.project, s.tasks, isle(m, 't1').id);
+    s.show(m);
+    frames(m);
+    says('without one', true);
+    tidied(s, m);
+    says('tidied again', false);
+    const stand = stood(m);
+    drag(s, m, `${BUNCH}t0`, -300, 700);
+    says('moved', true);
+    tidied(s, m);
+    expect([wouldTidy(m), moved(m, stand)]).toEqual([false, []]);
+  }
+});
+
+const lookOf = (m: Model) => [m.k, m.tx, m.ty].map((v) => Math.round(v * 1000) / 1000);
+it('"Tidy up" ends as Fit does, with one task alone in that one, and taking it back brings the view from before back', () => {
+  for (const alone of [null, 't1']) {
+    const s = shop();
+    const m = s.open(1067, 900);
+    sized(m, 2102, 1053);
+    resized(m);
+    frames(m);
+    zoomAt(m, 700, 400, 0.8);
+    const before = lookOf(m);
+    if (alone) toTask(m, isle(m, alone));
+    frames(m);
+    const [was, places, seen, arranged] = [lookOf(m), stood(m), seenNow(m), standOf(s.project, s.tasks)];
+    tidy(s.project, true);
+    const is = standOf(s.project, s.tasks);
+    s.show(m);
+    allAnew(m);
+    frames(m);
+    s.keep(m);
+    frames(m);
+    const ends = lookOf(m);
+    expect([m.on?.id ?? null, wouldTidy(m), moved(m, places).length > 0]).toEqual([alone, false, true]);
+    if (alone) toTask(m, isle(m, alone));
+    else fitTo(m, 'all');
+    frames(m);
+    expect(lookOf(m)).toEqual(ends);
+    arrange(s.project, s.tasks, takeBack([{ was: arranged, is }], s.project, s.tasks)!);
+    s.show(m);
+    goBack(m, seen);
+    frames(m);
+    expect([m.on?.id ?? null, lookOf(m), moved(m, places)]).toEqual([alone, was, []]);
+    if (alone) fromTask(m);
+    frames(m);
+    expect(lookOf(m)).toEqual(before);
+  }
+});
 
 /* ---------- one task alone ---------- */
 
-const lookOf = (m: Model) => [m.k, m.tx, m.ty].map((v) => Math.round(v * 1000) / 1000);
 const inWindow = (m: Model, c: Chat) => (c.x - half(m)) * m.k + m.tx >= 0 && (c.x + half(m)) * m.k + m.tx <= m.VW - m.side && (c.y - c.h! / 2) * m.k + m.ty >= m.top.bottom && (c.y + c.h! / 2) * m.k + m.ty <= m.VH;
 // Whether his press on Allow would count, as the window asks it in each frame.
 const allows = (m: Model, c: Chat) => {

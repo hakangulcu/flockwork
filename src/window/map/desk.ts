@@ -145,6 +145,10 @@ export class Teller<T> {
   private told = '';
   private refused: string | null = null;
   constructor(private send: (what: T) => Promise<boolean>, private failed: () => void) {}
+  // The engine is about to forget it all: also the same places are told once more.
+  forget(): void {
+    this.told = '';
+  }
   tell(what: T, on: string): void {
     const text = JSON.stringify(what);
     if (text === this.told || on === this.refused) return;

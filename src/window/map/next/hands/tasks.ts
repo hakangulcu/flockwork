@@ -96,7 +96,7 @@ export function newTask(m: Model, ids: readonly Id[], id: Id, name: string, turn
   const y = at ? centreOf(roots.map((c) => ({ ...c, away: false })), at.at) : 0;
   const mid = lead ? { id: lead.id, y: -y } : null;
   const isle: Isle = {
-    id, name, other: false, him: { x: 0, y: 0, X: 0, Y: 0 }, at: null, by: { x: 0, y: 0, air: 0 }, turn, mid, loose: false, order: roots.map((c) => c.id),
+    id, name, other: false, him: { x: 0, y: 0, X: 0, Y: 0 }, at: null, by: { x: 0, y: 0, air: 0 }, turn, mid, loose: false, order: roots.map((c) => c.id), own: [],
     kept: { name: false, mid: false, order: new Set() }, roots, older: [], seen: 1, laid: at ? { ...at, at: new Map([...at.at].map(([k, p]) => [k, { x: p.x, y: p.y - y }])), key: '', arranged: '' } : null,
   };
   // Without a chat it is named first: there is room for that field too, or it would push others away while he writes.
