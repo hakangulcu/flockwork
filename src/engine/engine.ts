@@ -2040,10 +2040,12 @@ export class Engine {
     return parts.flatMap((p) => (p.about.every(sees) && (!p.any || p.any.some(sees)) ? [p] : p.instead ? [{ about: [], text: p.instead }] : []));
   }
 
-  // Does a wall stand between this account and any other? Then what does not say which chat it came from may be from there.
+  // Does a wall stand between this account and any other account or chat? Then what does not say which chat it came from may be from
+  // there. An account that was removed counts, and a chat found outside with the account that it runs on, or with any when nobody knows it.
   private hasWall(accountId: Id): boolean {
-    const others = [...this.chats.values(), ...this.removed.values()].map((c) => c.accountId);
-    return [...new Set([...this.accounts.keys(), ...others])].some((id) => !this.canChatsTalk(accountId, id));
+    if ([...this.accounts.keys(), ...this.removedAccounts.keys()].some((id) => this.wallBetween(accountId, id))) return true;
+    const chats = new Map([...this.chats.values(), ...this.removed.values()].map((c) => [`${c.accountId} ${usedAccount(c)}`, c])); // one of each kind says it
+    return [...chats.values()].some((c) => this.wallBetween(accountId, c));
   }
 
   private visibleMessage(viewerAccountId: Id, m: Message): boolean {
