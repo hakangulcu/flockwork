@@ -90,16 +90,57 @@ export function tidy(project: Project, free = false): void {
   project.groups = project.groups?.map((g) => ({ ...g, at: null }));
 }
 
-// One that is finished or dismissed, so not among `tasks` any more, leaves nothing behind. False: there was nothing.
-export function leaveMap(project: Project, tasks: readonly Task[], task: Task): boolean {
-  const was = JSON.stringify(project.free);
+// The chats of a task: the one for which its id stands on the map, and all of them.
+export interface ItsChats {
+  lead: Id | null;
+  all: readonly Id[];
+}
+
+// One that is finished or dismissed, so not among `tasks` any more. In a project with groups its chats stay where they are: they are in its
+// group by themselves then, and the one that leads takes its place and its row. Else it leaves nothing behind. False: nothing changed.
+export function leaveMap(project: Project, tasks: readonly Task[], task: Task, its: ItsChats = { lead: null, all: [] }): boolean {
+  const stands = () => JSON.stringify([project.free, project.places, project.inGroup]);
+  const was = stands();
+  const stay = its.lead && project.groups?.length ? its.all.map((id) => CHAT + id) : [];
+  const { groupId } = task;
+  if (stay.length) {
+    const inGroup = { ...only(project.inGroup, (key) => !stay.includes(key)), ...(groupId ? Object.fromEntries(stay.map((key) => [key, groupId])) : {}) };
+    if (project.inGroup || groupId) project.inGroup = inGroup;
+    if (project.free) project.free = rekeyed(project.free, task.id, CHAT + its.lead!, stay);
+  }
   if (project.free) project.free = without(project.free, (key) => key !== task.id);
-  if (!task.groupId && !project.places?.[task.id]) return JSON.stringify(project.free) !== was;
+  if (!groupId && !project.places?.[task.id]) return stands() !== was;
   regroup(project, [...tasks, task], {}, () => {
+    if (stay.length) project.places = rekeyedIn(project.places, task.id, CHAT + its.lead!);
     task.groupId = null;
     project.places = Object.fromEntries(Object.entries(project.places ?? {}).filter(([id]) => id !== task.id));
   });
   return true;
+}
+
+// It is opened again, and among `tasks`: it stands for its chats again, where these are now.
+export function comeBack(project: Project, tasks: readonly Task[], task: Task, its: ItsChats): void {
+  if (!its.lead || !project.groups?.length) return;
+  const [lead, stay] = [CHAT + its.lead, its.all.map((id) => CHAT + id)];
+  regroup(project, tasks, {}, () => {
+    task.groupId = project.inGroup?.[lead] ?? null;
+    if (project.inGroup) project.inGroup = only(project.inGroup, (key) => !stay.includes(key));
+    project.places = rekeyedIn(project.places, lead, task.id);
+  });
+  if (project.free) project.free = lean({ ...rekeyed(project.free, lead, task.id), none: rekeyed(project.free, lead, task.id).none?.filter((key) => !stay.includes(key)) });
+}
+
+const rekeyedIn = <T>(all: Readonly<Record<string, T>> | undefined, from: string, to: string): Record<string, T> => Object.fromEntries(Object.entries(all ?? {}).map(([key, v]) => [key === from ? to : key, v]));
+// all: those that stand for it in `none`, where each chat is named.
+function rekeyed(free: FreeMap, from: string, to: string, all: readonly string[] = [to]): FreeMap {
+  const key = (k: string) => (k === from ? to : k);
+  return {
+    ...free,
+    names: Object.fromEntries(Object.entries(free.names ?? {}).map(([id, n]) => [id, n.mid ? { ...n, mid: { ...n.mid, chat: key(n.mid.chat) } } : n])),
+    cards: rekeyedIn(free.cards, from, to),
+    order: Object.fromEntries(Object.entries(free.order ?? {}).map(([id, keys]) => [id, keys.map(key)])),
+    none: free.none?.flatMap((k) => (k === from ? all : [k])),
+  };
 }
 
 /* ---------- the free map ---------- */

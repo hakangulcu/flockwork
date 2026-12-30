@@ -188,3 +188,32 @@ it('a chat that is opened under another one, or leads the first work on a branch
   expect(project(projectId).inGroup).toEqual({ [lead]: 'a', [kid]: 'a' });
   expect([task(pay.id).groupId, task(own.id).groupId ?? null]).toEqual(['a', null]);
 });
+
+it('a branch that is finished stays in its group, at its place and in its row, and comes back there when it is opened again', async () => {
+  h = await startHarness();
+  const { projectId } = await h.setup({ Other: 'Claude Work' });
+  const account = h.account('Claude Work');
+  const open = async (name: string, taskId: Id, parentId: Id | null = null) =>
+    (await h.cmd<{ id: Id }>({ type: 'open_chat', projectId, taskId, parentId, name, accountId: account.id, model: account.models[0]!.id, effort: null, permissionMode: 'auto', firstMessage: null })).id;
+  const [pay, out] = [await create(projectId, 'Card payment'), await create(projectId, 'Out')];
+  const lead = await open('Lead', pay.id);
+  const led = await open('Led', pay.id, lead);
+  const alone = await open('Alone', out.id);
+  const other = `chat:${h.chat('Other').id}`;
+  const at = (key: string) => ({ names: { a: { x: 10, y: 5, turn: 1, mid: { chat: key, y: 2 } } }, cards: { [key]: { x: 30, y: -4, of: 'a' } }, order: { a: [key, other] } });
+  await h.cmd({ type: 'arrange_map', projectId, names: { a: 'Release' }, tasks: { [pay.id]: 'a', [other]: 'a', [out.id]: null }, places: { [pay.id]: { x: 7, y: 7 } }, free: at(pay.id) });
+  const open1 = { ...at(pay.id), said: true, none: [out.id] };
+  expect(project(projectId).free).toEqual(open1);
+
+  for (const { id: taskId } of [pay, out]) await h.cmd({ type: 'finish_task', taskId, anyway: true });
+  const done = () => {
+    expect(project(projectId).free).toEqual({ ...at(`chat:${lead}`), said: true, none: [`chat:${alone}`] });
+    expect(project(projectId)).toMatchObject({ places: { [`chat:${lead}`]: { x: 7, y: 7 } }, inGroup: { [`chat:${lead}`]: 'a', [`chat:${led}`]: 'a', [other]: 'a' } });
+  };
+  done();
+  await h.close(true);
+  h = await startHarness({ dataDir: h.dataDir });
+  done();
+  for (const { id: taskId } of [pay, out]) await h.cmd({ type: 'reopen_task', taskId });
+  expect([project(projectId).free, project(projectId).places, project(projectId).inGroup, task(pay.id).groupId]).toEqual([open1, { [pay.id]: { x: 7, y: 7 } }, { [other]: 'a' }, 'a']);
+});
