@@ -8,7 +8,7 @@ import { Icon } from '../../components/icons';
 import type { Model } from '../../model';
 import type { Thing } from '../../side/thing';
 import { Files } from './End';
-import { Heard } from './Unheard';
+import { Heard, KnownPoints, Untold } from './Unheard';
 import { Mark } from './Mark';
 import { Clashed, Others, useGoing, type Going } from './Meanwhile';
 import { inPlace, isBoxed, lacksSome, underRows } from './meanwhileLines';
@@ -16,7 +16,7 @@ import { Comments, FailedThere } from './OnGitHub';
 import type { Point } from './weighs';
 import { More, Rests, type Read } from './Proof';
 import { TellOf } from './TellOf';
-import { foldChange, foldLine, knownOf, quietOf, smaller, underIt, type Finding } from './unheardLines';
+import { foldChange, foldLine, knownOf, quietOf, smaller, underIt, untoldOf, type Finding } from './unheardLines';
 import type { Merging } from './useMerge';
 import { takerOf } from './words';
 
@@ -210,9 +210,10 @@ function Conflict({ t, m, merging: { doing, act }, onPoint }: { t: Task; m: Merg
 function Warnings({ loud, list, model, t, coder, back, shown, run, r, onBack, onGo }: PointsProps & { loud: readonly Finding[]; list: { current: HTMLElement | null } }) {
   const [all, setAll] = useState(false);
   const [small, setSmall] = useState(false);
-  const [quiet, known] = [quietOf(t.unheard), knownOf(t.unheard)];
+  const [quiet, known, untold] = [quietOf(t.unheard), knownOf(t.unheard), untoldOf(t.unheard)];
+  const knows = known.length + untold.known.length;
   const opens = quiet.length < 2 || small; // one stands there by itself
-  if (!loud.length && !quiet.length && !known.length && !t.unheard?.done?.answer?.unplaced) return null;
+  if (!loud.length && !quiet.length && !knows && !untold.his.length && !untold.rest.length && !t.unheard?.done?.answer?.unplaced) return null;
   const rows = [...loud, ...(opens ? quiet : [])];
   // The one that he pressed in goes, or moves: the keys go on with the next one, or with the list.
   const next = (id: Id) => {
@@ -225,30 +226,40 @@ function Warnings({ loud, list, model, t, coder, back, shown, run, r, onBack, on
       {...{ f, model, t, coder, back, shown, r, onBack, onGo }}
       onKnow={(on) => {
         next(f.id);
-        void run({ type: 'unheard_known', taskId: t.id, finding: f.id, on }).catch(() => {});
+        know(f.id, on);
       }}
     />
   );
+  const know = (finding: Id | Id[], on: boolean) => void run({ type: 'unheard_known', taskId: t.id, finding, on }).catch(() => {});
   return (
     <div className="t-warns">
       {loud.map(row)}
       {opens && quiet.map(row)}
+      <Untold
+        {...{ model, his: untold.his, rest: untold.rest, onGo }}
+        alone={!loud.length && !quiet.length}
+        onKnow={(ids) => {
+          list.current?.focus({ preventScroll: true });
+          know(ids, true);
+        }}
+      />
       <p className="t-by">{underIt(t.unheard!, model, t.status === 'open')}</p>
-      {(quiet.length > 1 || known.length > 0) && (
+      {(quiet.length > 1 || knows > 0) && (
         <p className="t-by">
           {quiet.length > 1 && (
             <button className="s-link" aria-expanded={small} onClick={() => setSmall(!small)}>
               {small ? 'Show fewer' : `${smaller(quiet.length)} that were done`}
             </button>
           )}
-          {known.length > 0 && (
+          {knows > 0 && (
             <button className="s-link" aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? 'Show fewer' : `${known.length} that you know`}
+              {all ? 'Show fewer' : `${knows} that you know`}
             </button>
           )}
         </p>
       )}
       {all && known.map(row)}
+      {all && <KnownPoints {...{ model, points: untold.known, onGo }} onBack={t.status === 'open' ? (ids) => know(ids, false) : null} />}
     </div>
   );
 }

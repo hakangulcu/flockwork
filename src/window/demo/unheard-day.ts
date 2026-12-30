@@ -1,7 +1,7 @@
 // What an agent warned of, or did, and the user may not have heard, in the demo's tasks (?task=ready has two that were done and one that
 // was reported, review a change of which a part was read, answers one that he sent back, conflict waits for the next day, passed has a lead
 // on Gemini, many a change that Sonnet would not read). Every word here is made up.
-import type { DoneAnswer, DoneFinding, Id, IsoTime, Task, Unheard, UnheardAnswer, UnheardDone, UnheardFinding, UnheardSetting } from '../../shared/protocol';
+import type { DoneAnswer, DoneFinding, Id, IsoTime, PointKind, ReportPoints, Task, Unheard, UnheardAnswer, UnheardDone, UnheardFinding, UnheardSetting } from '../../shared/protocol';
 import { sentQuote } from '../../shared/quote';
 
 type Ago = (min: number) => IsoTime;
@@ -17,6 +17,22 @@ const finding = (ago: Ago, t: Task, kind: UnheardFinding['kind'], text: string, 
   ...{ id: `${t.id} ${text.slice(0, 12)}`, kind, by: { chatId: t.coderChatId! }, at: ago(13), text, place: { chatId: t.coderChatId!, seq: 19 }, told: null },
   ...more,
 });
+// The points with which agents closed their reports. told: of so many more he was told. chatId, seq: the line that has the report.
+export const pointsOf = (at: IsoTime, place: UnheardFinding['place'], told: number, all: readonly [PointKind, string, agent: string, more?: Partial<UnheardFinding>][]): ReportPoints => ({
+  ...{ at, model: 'Sonnet' },
+  list: [
+    ...all.map(([kind, text, agent, more], i): UnheardFinding => ({ ...{ id: `${place.chatId} point ${i}`, kind, by: { chatId: place.chatId, agent }, at, text, place, told: null, whose: 'his', why: '' }, ...more })),
+    ...Array.from({ length: told }, (_, i): UnheardFinding => ({ id: `${place.chatId} told ${i}`, kind: 'left out', by: { chatId: place.chatId }, at, text: `Point ${i + 1}, of which you were told.`, place, told: null, whose: 'his', why: '', quiet: { why: '', told: 'You were told of this one.' } })),
+  ],
+});
+const points = (ago: Ago, t: Task): ReportPoints =>
+  pointsOf(ago(13), { chatId: t.coderChatId!, seq: 19 }, 3, [
+    ['left out', 'The mail to the customer still names only one card.', 'Write the mails'],
+    ['left out', 'The page for the shop was not tried on a small screen.', 'Review the refunds'],
+    ['changed beyond the order', 'I also renamed `payBack` to `refund` in two files.', 'Write the mails', { whose: 'work' }],
+    ['guessed', '30 days, for how long a refund can be asked for.', 'Review the refunds'],
+    ['decided alone', 'The card with the larger amount gets its money back first.', 'Write the mails'],
+  ]);
 const two = (ago: Ago, t: Task): UnheardFinding[] => [
   finding(ago, t, 'never real', NOT_REAL, { told: { chatId: leadOf(t), at: ago(12), text: 'It is ready for you.', place: { chatId: leadOf(t), seq: 6 } } }),
   finding(ago, t, 'open', OLDER),
@@ -78,7 +94,7 @@ export const UNHEARD: Record<string, (ago: Ago, t: Task) => Unheard> = {
   failed: not('failed'),
   // The other question: what was done.
   'done-one': (ago, t) => ({ ...answered(ago, t, []), done: looked(ago, acts(ago, t).slice(0, 1)) }),
-  'done-two': (ago, t) => ({ ...answered(ago, t, two(ago, t).slice(0, 1)), done: looked(ago, acts(ago, t)) }),
+  'done-two': (ago, t) => ({ ...answered(ago, t, two(ago, t).slice(0, 1)), done: looked(ago, acts(ago, t)), points: points(ago, t) }),
   'done-more': (ago, t) => ({ ...answered(ago, t, two(ago, t)), done: looked(ago, acts(ago, t), PART) }),
   'done-others': (ago, t) => ({ ...not('none')(ago, t), done: looked(ago, others(ago, t)) }), // a command, a value, and nobody wrote a report
   'done-hidden': (ago, t) => ({ ...not('none')(ago, t), done: looked(ago, [hides(ago, t)]) }),
@@ -113,7 +129,7 @@ export function doneWith(t: Task, did: (f: UnheardFinding | DoneFinding) => Unhe
   const u = t.unheard;
   if (!u) return t;
   const marked = <A extends { findings: (UnheardFinding | DoneFinding)[] }>(a: A): A => ({ ...a, findings: a.findings.map((f) => ({ ...f, did: did(f) })) });
-  return { ...t, unheard: { ...u, answer: u.answer && marked(u.answer), ...(u.done ? { done: { ...u.done, answer: u.done.answer && marked(u.done.answer) } } : {}) } };
+  return { ...t, unheard: { ...u, answer: u.answer && marked(u.answer), ...(u.done ? { done: { ...u.done, answer: u.done.answer && marked(u.done.answer) } } : {}), ...(u.points ? { points: { ...u.points, list: u.points.list.map((p) => ({ ...p, did: did(p) })) } } : {}) } };
 }
 export const sentWith = (t: Task, chatId: Id, text: string, at: IsoTime): Task =>
   doneWith(t, (f) => (sentQuote(text, 'what' in f ? f.what : f.text) ? { what: chatId === t.coderChatId ? 'back' : 'asked', at, chatId } : f.did));

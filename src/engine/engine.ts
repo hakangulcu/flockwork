@@ -10445,11 +10445,11 @@ export class Engine {
         return null;
       case 'unheard_known':
         if (!from) throw new Error('Only the user can do that, in the window.');
-        this.unheard.know(this.task(cmd.taskId), String(cmd.finding), cmd.on === true);
+        this.unheard.know(this.task(cmd.taskId), [cmd.finding].flat().map(String), cmd.on === true);
         return null;
       case 'branch_look_known':
         if (!from) throw new Error('Only the user can do that, in the window.');
-        this.branches.know(String(cmd.look), String(cmd.finding), cmd.on === true);
+        this.branches.know(String(cmd.look), [cmd.finding].flat().map(String), cmd.on === true);
         return null;
       case 'set_watches':
         if (!from) throw new Error('Only the user can do that, in the window.');

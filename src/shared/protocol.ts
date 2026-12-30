@@ -6,7 +6,10 @@
 // the app threw away of an answer about unheard findings (alreadyTold, unplaced).
 // 89: Task.checks and more of PullNews, and get_day.
 // 90: the jobs of agents (Project.jobs, ChatAgent.worktree and within) and look_at_jobs.
-export const PROTOCOL_VERSION = 91;
+// 91: the points of reports (ReportPoints), and several findings at once in unheard_known and branch_look_known.
+// 92: BranchLook.order, for work that ended without a push.
+// 93: the free map (Project.free), and which chats belong together (sort_chats).
+export const PROTOCOL_VERSION = 93;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -583,6 +586,7 @@ export interface Unheard {
   // The other question of the same moment: was something done that nobody told him? Its state and its reasons are its own, as it is
   // asked also when there is no report. Missing: the task was not ready to merge yet since the app asks it.
   done?: UnheardDone;
+  points?: ReportPoints; // asked about beside the reports. Missing: an answer of an older version, or nobody reported anything
 }
 
 // before: its last report and the lead's last words are from before this app looked for it at all, so nobody compared them, and that spends
@@ -612,8 +616,8 @@ export interface UnheardAnswer {
 export interface UnheardFinding {
   id: Id; // for unheard_known
   // open: it still goes wrong in ordinary use. never real: the main thing was tried only with fakes, a demo or by reading. decision:
-  // an agent says that the user must decide, or that one more look is needed
-  kind: 'open' | 'never real' | 'decision';
+  // an agent says that the user must decide, or that one more look is needed. The others: a point of a report (ReportPoints)
+  kind: 'open' | 'never real' | 'decision' | PointKind;
   by: { chatId: Id; agent?: string }; // agent: its name; chatId is then the chat whose agent it was
   at: IsoTime; // of the report
   text: string; // the words of the report. " … " stands where the report has more between two sentences. Others wrote it: show it as `literal`
@@ -624,6 +628,30 @@ export interface UnheardFinding {
   did?: { what: 'known' | 'back' | 'asked'; at: IsoTime; chatId?: Id };
   outside?: OutsideText; // who wrote it had text from outside then. A message that holds these words takes the mark along by itself
   unplaced?: true; // of a branch: the app cannot tell for which of several this agent worked, so the report can be about another one
+  // As in DoneFinding: of a point the words that told him, and of others only in a BranchLook, once the chat that asked for it told him (BranchLook.asked).
+  quiet?: DoneFinding['quiet'];
+  // Only of a point, as the model judged it. his: it concerns what the program does or shows. over: mended or tried since. work: only how the agents
+  // worked. why: a sentence of the MODEL. stop: he would hold the work back for it, so it is loud: two of each look at most.
+  whose?: 'his' | 'over' | 'work';
+  why?: string;
+  stop?: true;
+}
+
+// The points with which agents close their reports, as the app itself reads them there; elsewhere: what the model named from the rest of a report.
+export type PointKind = 'left out' | 'changed beyond the order' | 'guessed' | 'decided alone' | 'elsewhere';
+
+// Of all these points, which was the user told? The model says it of each, and the app drops none: what has no answer or no place is counted, and
+// said. One without `stop` is quiet: it counts nowhere as something that waits for him, and stands behind one line.
+export interface ReportPoints {
+  at: IsoTime; // of the answer
+  model: string; // "Sonnet"
+  // All that have an answer, in the order of the reports: also those that he was told (`quiet.told`) or knows (`did`). Those worth a stop have `stop`;
+  // of a branch they stand among BranchLook.findings, and not here.
+  list: UnheardFinding[];
+  missed?: number; // the model gave no answer on so many, or there was no room for them. Missing, as the next two: none
+  elsewhere?: number; // of a branch: so many stand at another branch, where they were asked about first
+  unplaced?: number; // so many that the model named stand in no report
+  why?: UnheardWhy; // there is no answer: then the list is that of the look before
 }
 
 // Did an agent do something that he did not ask for, or only a part of what he asked for, and did nobody tell him? The model gets what
@@ -695,6 +723,9 @@ export interface BranchLook {
   chatId: Id; // the chat that the user talks to, which led the work. It may be off the map
   chatName: string; // as it was called then
   projectId: Id;
+  // Work of its agents that ended without a push has a look too: when he gave the order, in place of a branch, which is '' then, as are `remote` and
+  // `commit`. `pushedAt` is the last report. There is no change to read: only `points` has an answer. One for each end, and of one order the newest counts.
+  order?: IsoTime;
   remote: string; // "origin/fix-login": as git has it here
   branch: string; // "fix-login"
   commit: string;
@@ -703,8 +734,8 @@ export interface BranchLook {
   // When the app first saw the commit in the base, as this Mac has that. Missing: not known, as after a squash. It never says "not merged"
   merged?: IsoTime;
   at: IsoTime; // since when it has this state
-  // asking: the model reads. looked: at least one of the two questions has its answer: `reports.why` and `change.why` say which has none.
-  // not: neither has one
+  // asking: the model reads. looked: at least one of the questions has its answer: `reports.why`, `change.why` and `points.why` say which has none.
+  // not: none has one
   state: 'asking' | 'looked' | 'not';
   model: string; // "Sonnet"
   began: IsoTime; // the user's message that the work began with: what he was told counts from here
@@ -716,6 +747,7 @@ export interface BranchLook {
   reports: { read: number; leftOut: number; more?: number; alreadyTold?: number; unplaced?: number; why?: UnheardWhy }; // alreadyTold, unplaced: as in UnheardAnswer
   // What the question about what was done had, as in DoneAnswer
   change: { letters: { read: number; of: number }; commands: { read: number; of: number }; unplaced?: number; why?: UnheardDoneWhy };
+  points?: ReportPoints; // the quiet ones. Missing: a look of an older version, or nobody reported anything
   by?: { chatId: Id; agent: string | null }; // whose command pushed it; agent: the call that started that one. Missing: a look of an older version
   // The chat that led it asked for the findings (`flockwork unheard`), so that it can tell him: first `at`. got: when it first got loud ones. check:
   // once its turn is over, a last small question looks which of these he was told by then, and those go quiet. Once for each commit: 'runs' stands
@@ -724,16 +756,15 @@ export interface BranchLook {
 }
 
 // A DoneFinding has `what`, an UnheardFinding has `text`. loud: show it by itself; the others only where he looks for more. Of a branch what
-// "can still go wrong" (kind 'open') is never loud. did: only 'known' (branch_look_known), until the window can send one back.
-// quiet of an UnheardFinding: as in DoneFinding, once the chat that asked for it told him (BranchLook.asked).
-export type BranchFinding = ((UnheardFinding & Pick<DoneFinding, 'quiet'>) | DoneFinding) & { loud: boolean };
+// "can still go wrong" (kind 'open') is loud only with `stop`. did: only 'known' (branch_look_known), until the window can send one back.
+export type BranchFinding = (UnheardFinding | DoneFinding) & { loud: boolean };
 
 export const UNHEARD_MOST = [5, 10, 20, 50] as const;
 
 // The setting, and what is left of today.
 export interface UnheardSetting {
   on: boolean;
-  most: (typeof UNHEARD_MOST)[number]; // looks a day, of all tasks and branches together. One look asks one question or both
+  most: (typeof UNHEARD_MOST)[number]; // looks a day, of all tasks and branches together; work without a push has at most half of them. One look asks all its questions
   today: number; // since midnight
   ways: { provider: Provider; model: string; effort: Effort }[]; // who is asked: "Sonnet"
   fixed: string | null; // the company's rules switch it off, in a sentence; then `on` says what the user chose
@@ -2097,9 +2128,9 @@ export type WindowCommandBody =
   // in the words of tellParts (meanwhile-words.ts). words: what he adds, or ''. Refused when its `state` is another one by now.
   | { type: 'tell_meanwhile'; taskId: Id; chatId: Id; key: string; state: string; words: string }
   // Only the user gives it, in the window: he knows this finding of Task.unheard (UnheardFinding.id or DoneFinding.id), or takes that back. That he sent
-  // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words.
-  | { type: 'unheard_known'; taskId: Id; finding: Id; on: boolean }
-  | { type: 'branch_look_known'; look: Id; finding: Id; on: boolean } // the same for one of BranchLook.findings
+  // it back or asked about it the engine sees by itself, once a message of his with 'send' holds its words. Several: the points of reports.
+  | { type: 'unheard_known'; taskId: Id; finding: Id | Id[]; on: boolean }
+  | { type: 'branch_look_known'; look: Id; finding: Id | Id[]; on: boolean } // the same for BranchLook.findings and its points
   // Only the user gives it, in the window, by opening this task himself; not for a list that shows it, nor for a page that the window
   // opens again by itself. It ends the reason 'before', and what a lead outside the task told him since the last
   // answer is compared then (Unheard.toldSince). It does nothing else, and asks nothing twice.

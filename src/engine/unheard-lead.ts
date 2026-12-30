@@ -23,7 +23,7 @@ import { realParent } from './worktrees.js';
 const CUT = 4_000; // letters: so much of a text the app keeps of a call that ran outside
 const SHORT = 200; // letters: "yes, do that" began nothing by itself: what it agrees to stands before it
 const BACK = { steps: 5, ms: 12 * 3_600_000 };
-const SHOWS = new Set(['AskUserQuestion', 'ExitPlanMode']); // what a chat outside the app shows him by a tool
+export const SHOWS = new Set(['AskUserQuestion', 'ExitPlanMode']); // what a chat outside the app shows him by a tool
 const CREATES = /\bgh\s+pr\s+create\b/;
 
 export interface Named {
@@ -76,7 +76,7 @@ const PULLS = /\b(?:pull request #?|pr #?|pull\/)(\d+)\b/gi; // a bare #12 is on
 // The name of a task can be words like any other: it counts in quote marks.
 const inQuotes = (text: string): string => fold(text).replace(/["'`“”„‘’«»]+/g, '"');
 
-function shown({ name, input }: Call): string {
+export function shown({ name, input }: Call): string {
   const args = toolArgs(input);
   if (name === 'ExitPlanMode') return typeof args.plan === 'string' ? args.plan : '';
   const asks = (Array.isArray(args.questions) ? args.questions : []) as { question?: unknown; options?: { label?: unknown; description?: unknown }[] }[];
@@ -90,15 +90,15 @@ interface Ran {
 }
 
 // Which of his words began a work that the lead gave out at this time. -1: none is known.
-function beginningOf(his: readonly Pick<Said, 'at' | 'text'>[], work: IsoTime): number {
+export function beginningOf(his: readonly Pick<Said, 'at' | 'text'>[], work: IsoTime): number {
   let start = his.findLastIndex((s) => s.at <= work);
   for (let n = 0; n < BACK.steps && start > 0 && his[start]!.text.length < SHORT && Date.parse(his[start]!.at) - Date.parse(his[start - 1]!.at) < BACK.ms; n++) start--;
   return start;
 }
-const isHis = (s: Pick<Said, 'kind' | 'from' | 'tool' | 'text'>): boolean => s.kind === 'order' && s.from === 'user' && s.tool !== 'shell' && !!s.text.trim();
+export const isHis = (s: Pick<Said, 'kind' | 'from' | 'tool' | 'text'>): boolean => s.kind === 'order' && s.from === 'user' && s.tool !== 'shell' && !!s.text.trim();
 
 // When the lead gave out the work that an order to one of its agents is of: that agent may have got it from another one.
-class Orders {
+export class Orders {
   private readonly to = new Map<string, { at: IsoTime; from: IsoTime }[]>();
   add(to: string, from: string | null, at: IsoTime): void {
     this.to.set(to, [...(this.to.get(to) ?? []), { at, from: this.startOf(from, at) }]);
@@ -171,7 +171,7 @@ export async function spokeSince(store: Store, lead: Chat, since: IsoTime, forHi
   }
   return false;
 }
-const ranOutside = (lead: Chat, seq: number): boolean => !!lead.found || !!lead.outside?.some(([from, to]) => seq >= from && (to === null || seq <= to));
+export const ranOutside = (lead: Chat, seq: number): boolean => !!lead.found || !!lead.outside?.some(([from, to]) => seq >= from && (to === null || seq <= to));
 
 // others: the other branches that he may speak of. since: nothing before that is read. tasks: of the project. apart: the folders of other projects.
 export async function workOf(store: Store, lead: Chat, by: Pusher, branch: Named, others: readonly Named[], commands: Commands, whole: Whole, since: IsoTime, tasks: readonly Task[] = [], apart: readonly string[] = []): Promise<BranchWork> {
