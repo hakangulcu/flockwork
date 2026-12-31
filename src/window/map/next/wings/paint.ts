@@ -2,6 +2,7 @@
 // on the screen than --m-type-least. Colour says who it is; yellow only: waits for him; red only: failed.
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
+import type { Pen } from './changes';
 import { OLDER_OF, countOf as countIn, isShown, isleOf, sizeOf, titleOf, withKids, type Isle } from './free';
 import { isOn as isWithIt, isThereToPress, onIsle, smallHigh, type Related } from './focus';
 import { foundPlace } from '../../../model';
@@ -31,8 +32,9 @@ const ORDERS = 0.44; // how small the map still shows what he ordered: that goes
 const MENDS = 0.83; // of the size at which all can be read: from there the names of jobs are written as near
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
+const signs = new Map<string, Path2D>();
 
-export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: number, dragged: boolean): void {
+export function paint(m: Model, g: Pen, C: Palette, sharp: number, dragged: boolean): void {
   const { k } = m;
   const X = (x: number) => x * k + m.tx;
   const Y = (y: number) => y * k + m.ty;
@@ -169,7 +171,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.translate(X(x), Y(y));
     g.scale(r * k, r * k);
     g.lineWidth = line;
-    const p = new Path2D(d);
+    let p = signs.get(d);
+    if (!p) signs.set(d, (p = new Path2D(d)));
     if (line) g.stroke(p);
     else g.fill(p);
     g.restore();
@@ -963,8 +966,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       c.fresh = m.alive ? 0 : 1;
     }
     if (c.fresh < 1) {
-      c.fresh = Math.min(1, c.fresh + m.dt * 3);
-      m.moving = true;
+      const isSeen = a > 0.01 && cx < m.VW && cx1 > 0 && cy < m.VH && cy1 > 0; // from afar they are not drawn at all
+      c.fresh = isSeen ? Math.min(1, c.fresh + m.dt * 3) : 1;
+      if (isSeen) m.moving = true;
     }
     let yy = y + 33;
     g.save();
@@ -1667,6 +1671,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.fillRect(0, 0, m.VW, m.VH);
   g.textBaseline = 'alphabetic';
   g.lineCap = 'round';
+  g.lineJoin = 'round';
   const letters = lettering(m);
   const said = shownNow(m, letters.blocks);
   const his = m.hisX === m.restX || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
