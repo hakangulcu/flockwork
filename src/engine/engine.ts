@@ -1579,7 +1579,8 @@ export class Engine {
       if (chat.found) this.sinceOlderVersion(chat, used!.has(chat.id));
       const last = this.store.lastTranscriptItem(chat.id);
       // Nobody can answer what its last CLI asked: it must not stand in front of what the next one asks.
-      const asked = chat.found ? [] : this.store.openPermissions(chat.id).filter((id) => !id.startsWith(PAIR));
+      // The question looks only behind the last turn_end: with that as the last line there is nothing to ask.
+      const asked = chat.found || last?.type === 'turn_end' ? [] : this.store.openPermissions(chat.id).filter((id) => !id.startsWith(PAIR));
       const closeAsked = () => asked.forEach((requestId) => this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId }));
       if (chat.removedAt || chat.leftAt || this.removedProjects.has(chat.projectId) || unreadable.has(chat.projectId) || unreadable.has(chat.taskId ?? '')) {
         closeAsked();

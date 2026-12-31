@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { isLong, packed, unpacked } from './packed.js';
 import {
   NOT_FOUND,
@@ -21,6 +22,7 @@ import {
   type Project,
   type RuleScope,
   type RuleSet,
+  type SlashCommand,
   type Task,
   type TranscriptEvent,
   type TranscriptItem,
@@ -270,8 +272,8 @@ export class Store {
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
       this.db.exec(`PRAGMA journal_size_limit = ${WAL_BYTES};`);
       this.migrate(this.file);
-      // Lines that never got their chat.
-      this.db.exec(`DELETE FROM transcript WHERE chat_id IN (SELECT substr(key, ${AHEAD.length + 1}) FROM settings WHERE key LIKE '${AHEAD}%'); DELETE FROM settings WHERE key LIKE '${AHEAD}%'`);
+      // Lines that never got their chat. To look for them in the transcripts takes long when the file is not in memory yet.
+      if (this.settingsFrom(AHEAD).length) this.db.exec(`DELETE FROM transcript WHERE chat_id IN (SELECT substr(key, ${AHEAD.length + 1}) FROM settings WHERE key LIKE '${AHEAD}%'); DELETE FROM settings WHERE key LIKE '${AHEAD}%'`);
       dropOldCopies(dataDir);
     } catch (err) {
       this.db.close();
@@ -319,7 +321,7 @@ export class Store {
     this.db.close();
   }
 
-  // A statement that runs with every step of a chat. Not for one that is iterated: there is one of each.
+  // A statement that runs with every step of a chat, or for each chat at a start. Not for one that is iterated: there is one of each.
   private every(sql: string): StatementSync {
     let known = this.hot.get(sql);
     if (!known) this.hot.set(sql, (known = this.db.prepare(sql)));
@@ -513,8 +515,17 @@ export class Store {
       .run(task.id, task.projectId, JSON.stringify(task));
   }
 
+  // Many have the same slash commands: these share one list, as a list is never changed, only replaced.
   listChats(): Chat[] {
-    return this.readable('chat');
+    const chats = this.readable<Chat>('chat');
+    const lists: SlashCommand[][] = [];
+    for (const chat of chats) {
+      if (!chat.commands?.length) continue;
+      const known = lists.find((l) => l.length === chat.commands.length && isDeepStrictEqual(l, chat.commands));
+      if (known) chat.commands = known;
+      else lists.push(chat.commands);
+    }
+    return chats;
   }
 
   putChat(chat: Chat): void {
@@ -832,7 +843,7 @@ export class Store {
   lastSeq(chatId: Id): number {
     let seq = this.seqs.get(chatId);
     if (seq === undefined) {
-      seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
+      seq = Number((this.every('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
       this.seqs.set(chatId, seq);
     }
     return seq;
@@ -842,12 +853,8 @@ export class Store {
   lastTranscriptItem<T extends TranscriptItem['type']>(chatId: Id, type?: T): Extract<TranscriptItem, { type: T }> | undefined {
     const row = (
       type
-        ? this.db
-            .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') = ? ORDER BY seq DESC LIMIT 1")
-            .get(chatId, type)
-        : this.db
-            .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') NOT IN ('shell', 'shell_end') ORDER BY seq DESC LIMIT 1")
-            .get(chatId)
+        ? this.every("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') = ? ORDER BY seq DESC LIMIT 1").get(chatId, type)
+        : this.every("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') NOT IN ('shell', 'shell_end') ORDER BY seq DESC LIMIT 1").get(chatId)
     ) as Row | undefined;
     return row ? (unpacked(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
   }
@@ -886,8 +893,8 @@ export class Store {
   // them. Written so that SQLite takes the index of the turns.
   messagesPassed(chatId: Id): Set<Id> {
     const ofType = (types: string) => `chat_id = ? AND json_extract(item, '$.type') IN (${types})`;
-    const rows = this.db
-      .prepare(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text', 'turn_end'")} AND json_extract(item, '$.type') = 'user_text' AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")} AND json_extract(item, '$.subagentOf') IS NULL)`)
+    const rows = this
+      .every(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text', 'turn_end'")} AND json_extract(item, '$.type') = 'user_text' AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")} AND json_extract(item, '$.subagentOf') IS NULL)`)
       .all(chatId, chatId) as Row[];
     return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
   }
@@ -897,8 +904,8 @@ export class Store {
     const ofType = (type: string) => `chat_id = ? AND json_extract(item, '$.type') = '${type}'`;
     const since = `seq > (SELECT COALESCE(MAX(seq), 0) FROM transcript WHERE ${ofType('turn_end')} AND json_extract(item, '$.type') IN ('user_text', 'turn_end'))`;
     const id = `json_extract(item, '$.requestId')`;
-    const rows = this.db
-      .prepare(`SELECT ${id} AS id FROM transcript WHERE ${ofType('permission_request')} AND ${since} AND ${id} NOT IN (SELECT ${id} FROM transcript WHERE ${ofType('permission_closed')} AND ${since})`)
+    const rows = this
+      .every(`SELECT ${id} AS id FROM transcript WHERE ${ofType('permission_request')} AND ${since} AND ${id} NOT IN (SELECT ${id} FROM transcript WHERE ${ofType('permission_closed')} AND ${since})`)
       .all(chatId, chatId, chatId, chatId) as Row[];
     return rows.map((r) => String(r.id));
   }
