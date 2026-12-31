@@ -12,6 +12,7 @@ export const farAt = (m: Model): number => LETTERS / grown(m, one(m, 'type-words
 
 const widths = new Map<string, number>();
 const lines = new Map<string, string[]>();
+const cleaned = new Map<string, string>();
 export function forget(): void {
   widths.clear();
   lines.clear();
@@ -131,6 +132,14 @@ export function firstOf(m: Model, all: readonly string[], most: number, size: nu
 
 // A text of a chat without its links, headings, code and lists: what one says aloud of it.
 export function clean(text: string): string {
+  let s = cleaned.get(text);
+  if (s === undefined) {
+    if (cleaned.size > 2000) cleaned.clear();
+    cleaned.set(text, (s = cleanOf(text)));
+  }
+  return s;
+}
+function cleanOf(text: string): string {
   let s = text
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/^\s*(#{1,6}\s.*|\|.*|[-=*_]{3,})$/gm, ' ')

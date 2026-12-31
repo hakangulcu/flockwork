@@ -511,10 +511,11 @@ export const wide = (m: Model, n: keyof Values): number => (m.level && m.v[n][2]
 export const level = (m: Model, n: keyof Values): number => m.v[n][m.level]!;
 export const one = (m: Model, n: keyof Values, i = 0): number => m.v[n][i]!;
 
-// Nearer to where it wants to be. rate: how much of the way in a second.
+// Nearer to where it wants to be. rate: how much of the way in a second. It is there when nobody sees the rest of the way: a share is mostly
+// how strong something is drawn, more than that is a place or a size in px.
 export function ease<K extends string>(m: Model, o: { [P in K]?: number }, k: K, to: number, rate: number): void {
   const was = o[k];
-  const at = was === undefined || !m.alive || Math.abs(to - was) < 0.01 ? to : lerp(was, to, 1 - Math.exp(-m.dt * rate));
+  const at = was === undefined || !m.alive || Math.abs(to - was) < (Math.abs(to) > 4 ? 0.1 : 0.01) ? to : lerp(was, to, 1 - Math.exp(-m.dt * rate));
   if (at !== to) m.moving = true;
   (o as Record<string, number>)[k] = at;
 }
