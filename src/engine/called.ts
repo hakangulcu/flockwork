@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, ExistingChat, Id } from '../shared/protocol.js';
 import type { Adapter, ImportedTranscriptEntry } from './adapters/types.js';
+import { every } from './clock.js';
 import { plain, runsBehind, type Call, type StartedChats } from './started.js';
 import type { Store } from './store.js';
 
@@ -105,7 +106,7 @@ export class CalledChats {
   private unnamed: { chat: Chat; call: Ran; checks: number }[] = []; // runs of one prompt that are over and named no session
   private readonly pending = new Map<string, Pending>(); // chat and session -> what names the session, not looked at yet or not written since
   private readonly passed = new Map<string, Named[]>(); // those that did not start it: an earlier command may be read after them
-  private timer: NodeJS.Timeout | null = null;
+  private end: (() => void) | null = null;
   private checking = false;
 
   constructor(
@@ -114,13 +115,12 @@ export class CalledChats {
   ) {}
 
   start(): void {
-    this.timer ??= setInterval(() => void this.check(), this.checkMs);
-    this.timer.unref();
+    this.end ??= every(this.checkMs, () => void this.check());
   }
 
   shutdown(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.end?.();
+    this.end = null;
   }
 
   // The commands of a chat, or of its agents, that left something running behind their shell: whose a process is that has

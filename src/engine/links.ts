@@ -3,6 +3,7 @@
 import { appError } from '../shared/clean.js';
 import { NOT_FOUND, type Chat, type Id, type Message, type PairCount } from '../shared/protocol.js';
 import type { ClaudeApp } from './claude-app.js';
+import { every } from './clock.js';
 import type { Store } from './store.js';
 
 const LOOK_MS = 2_000;
@@ -25,7 +26,7 @@ export interface LinksDeps {
 
 export class Links {
   private pairs: Map<string, PairCount> | null = null;
-  private timer: NodeJS.Timeout | null = null;
+  private end: (() => void) | null = null;
   private running: Promise<void> | null = null;
   private failed = false;
   private readonly again = new Map<Id, number>(); // of those that left the map: when to look at it again
@@ -37,14 +38,13 @@ export class Links {
   ) {}
 
   start(): void {
-    this.timer ??= setInterval(() => void this.look(), this.lookMs);
-    this.timer.unref();
+    this.end ??= every(this.lookMs, () => void this.look());
     void this.look();
   }
 
   shutdown(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.end?.();
+    this.end = null;
   }
 
   list(): PairCount[] {

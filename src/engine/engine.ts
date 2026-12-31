@@ -114,6 +114,7 @@ import {
   type RequestCall,
 } from './adapters/types.js';
 import type { FolderTrust } from './adapters/folder-question.js';
+import { every } from './clock.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { claudeConfigRoot, findTranscript, hasTranscript, prepareFork, removeStagedFork } from './adapters/claude-common.js';
 import { readClaudeSessionCost } from './adapters/claude-history.js';
@@ -627,7 +628,7 @@ export class Engine {
   private readonly quietCheckMs: number;
   private readonly interruptMs: number;
   private readonly goesOnMs: number;
-  private readonly quietTimer: NodeJS.Timeout;
+  private readonly endQuietChecks: () => void;
   private looksSoon: NodeJS.Timeout | null = null; // until who is at the work of which task is read again
   private readonly firstRests = new Map<string, IsoTime>(); // by task and coder: when that first came to rest there
   private readonly toldLookers = new Map<Id, string>(); // what the window was last told of them, as one text
@@ -1280,8 +1281,7 @@ export class Engine {
       options.openElsewhereCheckMs,
     );
     this.quietChecked = this.now();
-    this.quietTimer = setInterval(() => this.checkQuiet(), this.quietCheckMs);
-    this.quietTimer.unref();
+    this.endQuietChecks = every(this.quietCheckMs, () => this.checkQuiet());
     this.mergeLook = options.mergeLook ?? MERGE_LOOK;
     this.meanwhile =
       this.gh &&
@@ -2807,7 +2807,7 @@ export class Engine {
     this.lostEnds.shutdown();
     this.watching.shutdown();
     const both = this.within(this.both.shutdown(), this.stopTimeoutMs + 3_000); // before the CLIs: it ends that of a copy itself
-    clearInterval(this.quietTimer);
+    this.endQuietChecks();
     clearTimeout(this.looksSoon ?? undefined);
     this.policy.stop();
     for (const t of this.mergeTimers) clearInterval(t);

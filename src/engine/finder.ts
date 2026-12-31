@@ -14,6 +14,7 @@ import type { Account, Chat, Id, Project } from '../shared/protocol.js';
 import { endedAsking } from '../shared/says.js';
 import { realPath, type Process } from './adapters/common.js';
 import type { Adapter, DescribedSession, OpenSession } from './adapters/types.js';
+import { every } from './clock.js';
 import { gitPlace, inTempFolder } from './repos.js';
 import type { ProcessTable } from './process-table.js';
 import type { StartedChats } from './started.js';
@@ -56,7 +57,7 @@ export interface FinderDeps {
 }
 
 export class ChatFinder {
-  private timer: NodeJS.Timeout | null = null;
+  private end: (() => void) | null = null;
   private skipped = false; // every second look, while nothing works
   private running: Promise<void> | null = null;
   reads = false; // the first look goes on: with many chats open it takes a while
@@ -76,19 +77,18 @@ export class ChatFinder {
 
   // Settles when the first look is over, or takes too long: what waits for it goes on then.
   async start(): Promise<void> {
-    this.timer ??= setInterval(() => {
+    this.end ??= every(this.lookMs / 2, () => {
       this.skipped = !this.skipped && !this.deps.busy();
       if (!this.skipped) void this.look();
-    }, this.lookMs / 2);
-    this.timer.unref();
+    });
     this.reads = this.deps.on();
     await Promise.race([this.look(), new Promise((resolve) => setTimeout(resolve, FIRST_MS).unref())]);
     this.reads = false;
   }
 
   shutdown(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.end?.();
+    this.end = null;
   }
 
   // The user turned the switch.

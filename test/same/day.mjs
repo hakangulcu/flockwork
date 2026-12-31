@@ -434,6 +434,7 @@ class World {
     if (dies) {
       life.over = true;
       clock.stopAll();
+      regular?.clear();
       processes.drop(process.pid);
       for (const p of processes.all.values()) if (p.ppid === process.pid) p.ppid = 1; // its CLIs are left
       // What runs in terminals goes on, but nothing of what they had planned.
@@ -793,6 +794,7 @@ furnish();
 const load = (file) => import(pathToFileURL(path.join(build, file)).href);
 const record = new Recorder(clock, [[root, '<day>'], [build, '<build>']]);
 record.tapDatabase({ DatabaseSync, StatementSync });
+const { looks: regular } = await load('engine/clock.js').catch(() => ({})); // an older build has none
 const code = Object.assign({}, ...(await Promise.all(['engine/engine.js', 'engine/store.js', 'engine/mcp.js', 'engine/accounts.js', 'engine/adapters/claude.js', 'engine/adapters/gemini.js'].map(load))));
 processes.tell = (line) => record.say('runs', line);
 process.on('unhandledRejection', (err) => record.say('log', `BUG: nobody caught ${err?.stack ?? err}`));

@@ -24,6 +24,7 @@ import path from 'node:path';
 import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
 import { commandIn, howItRuns } from '../../shared/request.js';
+import { every } from '../clock.js';
 import { ASKS_FIRST, BACKGROUND, CliScreen, HOLD_MS, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents, SILENT_MS } from './gemini-agents.js';
@@ -87,7 +88,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   readonly provider = 'gemini' as const;
   protected readonly cli = 'agy';
   protected readonly line: AgyLine;
-  private readonly lookTimer: NodeJS.Timeout;
+  private readonly endLooks: () => void;
 
   private signal = { state: '', kind: '', at: 0 };
   private signalRest = ''; // the start of a signal whose end follows
@@ -150,8 +151,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.emit({ type: 'image_input', supported: true });
     if (options.sessionId) this.follow(options.sessionId, sizeOf(logOf(options.brain, options.sessionId)));
     this.after(START_MS, () => this.notStarted());
-    this.lookTimer = setInterval(() => this.look(), 250);
-    this.lookTimer.unref();
+    this.endLooks = every(250, () => this.look());
   }
 
   /* ---------- what the engine asks for ---------- */
@@ -873,7 +873,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   protected onEnd(): void {
     this.readState();
     this.readLog();
-    clearInterval(this.lookTimer);
+    this.endLooks();
     this.agents.close();
     this.tail?.close();
     this.options.onExit();
