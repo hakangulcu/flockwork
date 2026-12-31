@@ -3,6 +3,7 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import type { Pen } from './changes';
+import { fly, type Comet } from './comets';
 import { OLDER_OF, countOf as countIn, isShown, isleOf, sizeOf, titleOf, withKids, type Isle } from './free';
 import { isOn as isWithIt, isThereToPress, onIsle, smallHigh, type Related } from './focus';
 import { foundPlace } from '../../../model';
@@ -34,7 +35,8 @@ export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
 const signs = new Map<string, Path2D>();
 
-export function paint(m: Model, g: Pen, C: Palette, sharp: number, dragged: boolean): void {
+// comets: takes what is on its way, when that is drawn elsewhere.
+export function paint(m: Model, g: Pen, C: Palette, sharp: number, dragged: boolean, comets?: (all: Comet[]) => void): void {
   const { k } = m;
   const X = (x: number) => x * k + m.tx;
   const Y = (y: number) => y * k + m.ty;
@@ -445,35 +447,15 @@ export function paint(m: Model, g: Pen, C: Palette, sharp: number, dragged: bool
 
   /* ---------- 4. on its way: an order, words, a result ---------- */
 
-  function trips(): void {
+  // Each on the line that is drawn now; without one it does not show.
+  function trips(): Comet[] {
     m.trips = m.trips.filter((q) => m.clock - q.t0 < q.ms);
-    for (const q of m.trips) {
-      m.moving = true;
+    return m.trips.flatMap((q): Comet[] => {
       const ends = 'result' in q.path ? [q.path.result.chat] : 'order' in q.path ? [q.path.order] : 'back' in q.path ? [q.path.back] : [q.path.from, q.path.to];
-      if (ends.every((c) => c.inside < 0.5) || ends.some((c) => !isWithIt(m, c))) continue; // nor is its line there
-      const u = (m.clock - q.t0) / q.ms;
-      const e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
-      const way = tripCurves(m, q.path);
-      const along = (v: number) => {
-        const w = clamp(v) * way.length;
-        const i = Math.min(way.length - 1, Math.floor(w));
-        return at(way[i]!, w - i);
-      };
+      if (ends.every((c) => c.inside < 0.5) || ends.some((c) => !isWithIt(m, c))) return []; // nor is its line there
       const colour = 'order' in q.path ? C.ink : vendor('result' in q.path ? q.path.result.chat : 'back' in q.path ? q.path.back : q.path.from);
-      const N = 18;
-      g.strokeStyle = colour;
-      g.lineWidth = Math.max(1.8, 3.2 * k);
-      for (let i = 0; i < N; i++) {
-        const [a, b] = [along(e - 0.28 * (1 - i / N)), along(e - 0.28 * (1 - (i + 1) / N))];
-        g.globalAlpha = ((i + 1) / N) ** 1.4;
-        g.beginPath();
-        g.moveTo(X(a[0]), Y(a[1]));
-        g.lineTo(X(b[0]), Y(b[1]));
-        g.stroke();
-      }
-      const head = along(e);
-      dot(head[0], head[1], Math.max(2.4, 3.6 * k), C.dark ? C.ink : colour, 1);
-    }
+      return [{ t0: q.t0, ms: q.ms, way: tripCurves(m, q.path), look: [k, m.tx, m.ty], colour, head: C.dark ? C.ink : colour, wide: Math.max(1.8, 3.2 * k), r: Math.max(2.4, 3.6 * k) }];
+    });
   }
 
   /* ---------- him ---------- */
@@ -1706,7 +1688,7 @@ export function paint(m: Model, g: Pen, C: Palette, sharp: number, dragged: bool
     if (!hand) for (const h of [...letters.rooms.filter(([id]) => read.has(id)), ...letters.hits, ...letters.levels.filter(([id]) => !read.has(id))]) (lost.has(h[0]) ? m.gone : m.hits).push(widened(h));
     for (const w of of(said, ({ block }) => block.who.map((c) => c.id))) letter(w);
     for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
-    if (!hand) trips();
+    if (!hand) (comets ?? ((all) => all.forEach((c) => fly(g, c, m.clock))))(trips());
     names(of(m.bunches, (b) => [BUNCH + b.id]));
     if (hand && goesTo) wayTo(goesTo);
     if (m.isles) isleNames(of(m.isles.all, (t) => [BUNCH + t.id]));

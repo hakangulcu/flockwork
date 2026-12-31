@@ -32,6 +32,7 @@
 
 .wings{position:absolute;inset:0;overflow:hidden;background:var(--c-ground);color:var(--c-ink);font:var(--c-words)}
 .wings canvas{position:absolute;inset:0;outline:none;touch-action:none}
+.wings-comets canvas{inset:auto;display:none;pointer-events:none}
 .wings-top{position:absolute;left:32px;top:26px;z-index:3;max-width:min(max(560px,40%),calc(100% - 64px - var(--covered,0px)));pointer-events:none}
 .wings-top h1{font:var(--c-top);letter-spacing:-.01em}
 .wings-top p{margin-top:3px;color:var(--c-ink2)}

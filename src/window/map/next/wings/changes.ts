@@ -1,6 +1,6 @@
 // Between the painter (paint.ts) and the canvas: it keeps what a frame draws, compares it with the frame before, and draws again
 // only where something is another one now. The picture is the same as if all of it had been drawn: what stands in such a place is
-// drawn there in its order, from the ground up. With chats at work something always moves, and mostly it is one dot on one line.
+// drawn there in its order, from the ground up. What is on its way on a line has a canvas of its own (comets.ts).
 
 // What the painter uses of a canvas. The sheet knows no more than this.
 export type Pen = Pick<
@@ -48,6 +48,7 @@ const alike = (a: unknown, b: unknown): boolean => a === b || (a instanceof Fade
 // The pieces of one frame: the numbers and the words of all of them in a row, and where each begins. The lists are used again.
 class Frame {
   n = 0;
+  above = 0; // from this piece on they lie over what is on its way
   numbers: number[] = [];
   words: unknown[] = [];
   at = [0]; // piece i has the numbers from at[i] to at[i + 1]
@@ -100,6 +101,7 @@ export class Sheet implements Pen {
   private path: number[] = [];
   private bounds: Box = [Infinity, Infinity, -Infinity, -Infinity];
   private turns = false; // the path has a corner
+  private corner: [x: number, y: number] = [0, 0]; // of the map, on the canvas that is drawn on
 
   constructor() {
     Object.assign(this, FIRST);
@@ -110,6 +112,17 @@ export class Sheet implements Pen {
     this.now.n = this.n = this.w = 0;
     this.kept = [];
     Object.assign(this, FIRST);
+  }
+
+  // What is on its way comes here in the order, on a canvas of its own (comets.ts).
+  comets(): void {
+    this.now.above = this.now.n;
+  }
+  // What the last frame drew over it at that place, on this canvas, whose corner stands so far from that of the map.
+  above(g: CanvasRenderingContext2D, place: Box, x: number, y: number): void {
+    this.corner = [x, y];
+    this.draw(g, this.was, place, this.was.above);
+    this.corner = [0, 0];
   }
 
   /* ---------- what the painter calls ---------- */
@@ -283,7 +296,7 @@ export class Sheet implements Pen {
     if (!places) this.draw(g, now, null);
     else for (const p of places) this.draw(g, now, p);
     [this.was, this.now, this.known] = [now, was, true];
-    was.n = this.n = this.w = 0;
+    was.n = was.above = this.n = this.w = 0;
   }
   private same(a: Frame, i: number, b: Frame, j: number): boolean {
     const [a0, b0, n] = [a.at[i]!, b.at[j]!, a.at[i + 1]! - a.at[i]!];
@@ -354,17 +367,17 @@ export class Sheet implements Pen {
     f.box[i * 4 + 3] = (y + t.actualBoundingBoxDescent) * sy + y0 + 2;
     this.less(f, i);
   }
-  // All pieces, or those that have a part in this place.
-  private draw(g: CanvasRenderingContext2D, f: Frame, place: Box | null): void {
+  // All pieces, or those that have a part in this place, from the first one or from that one.
+  private draw(g: CanvasRenderingContext2D, f: Frame, place: Box | null, from = 0): void {
     g.save();
     if (place) {
-      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.setTransform(1, 0, 0, 1, ...this.corner);
       g.beginPath();
       g.rect(place[0], place[1], place[2] - place[0], place[3] - place[1]);
       g.clip();
     }
     let cut: Cut | null = null;
-    for (let i = 0; i < f.n; i++) {
+    for (let i = from; i < f.n; i++) {
       const b = i * 4;
       if (place && (f.box[b]! >= place[2] || f.box[b + 2]! <= place[0] || f.box[b + 1]! >= place[3] || f.box[b + 3]! <= place[1])) continue;
       const its = f.words[f.of[i]!] as Cut | null;
@@ -383,7 +396,7 @@ export class Sheet implements Pen {
   }
   private cutTo(g: CanvasRenderingContext2D, { outer, size, path }: Cut): void {
     if (outer) this.cutTo(g, outer);
-    g.setTransform(size[0], 0, 0, size[1], size[2], size[3]);
+    g.setTransform(size[0], 0, 0, size[1], size[2] + this.corner[0], size[3] + this.corner[1]);
     this.walk(g, path, 0, path.length);
     g.clip();
   }
@@ -402,7 +415,7 @@ export class Sheet implements Pen {
     g.globalAlpha = v[n + 1]!;
     let moved = false;
     for (let q = 2; q < 6; q++) if (this.isOther(q, v[n + q])) moved = true;
-    if (moved) g.setTransform(v[n + 2]!, 0, 0, v[n + 3]!, v[n + 4]!, v[n + 5]!);
+    if (moved) g.setTransform(v[n + 2]!, 0, 0, v[n + 3]!, v[n + 4]! + this.corner[0], v[n + 5]! + this.corner[1]);
     if (this.isOther(6, v[n + 6])) g.shadowBlur = v[n + 6]!;
     if (this.isOther(7, v[n + 7])) g.shadowOffsetY = v[n + 7]!;
     if (this.isOther(8, f.words[w + 2])) g.shadowColor = f.words[w + 2] as string;

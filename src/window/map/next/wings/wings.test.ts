@@ -13,7 +13,7 @@ import { withProjects } from '../../../demo/projects-day';
 import { withBothDay } from '../../../demo/both-day';
 import { makeDemo } from '../../../demo/data';
 import { withMapDay } from '../../../demo/map-day';
-import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
+import { come, dayOf, give, newChat, type Case, type Day } from '../../../demo/next-day';
 import { Model as ChatModel } from '../../../model';
 import { arrangedOf } from '../hands/arranged';
 import { onMapOf, type OnMap } from '../../../heard';
@@ -34,6 +34,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { DETAILS, hasName } from './steps';
 import { farAt, width, wrap } from './text';
+import { arrives } from './lettering';
 import { recountRows } from './rows';
 import { DOWN, JOB, REST, UP, doesIn, doesOf, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
@@ -2428,6 +2429,47 @@ it('what is on its way to a chat that is only counted is not seen either: no dot
   };
   for (const c of m.roots) expect([c.id, goes({ order: c }) > 0]).toEqual([c.id, c.inside > 0.5]);
   expect(new Set(m.roots.map((c) => c.inside > 0.5)).size).toBe(2);
+});
+
+it('the map is not drawn for what is on its way, only at the moment in which words arrive', () => {
+  const m = open(dayOf('four'), 1440, 900);
+  const [from, to] = m.chats as [Chat, Chat];
+  rest(m);
+  for (let i = 0; i < 60; i++) (layout(m), drawnAs(m));
+  m.trips = [{ path: { from, to }, t0: m.clock, ms: 1300 }, { path: { order: to }, t0: m.clock, ms: 1300 }];
+  layout(m);
+  drawnAs(m);
+  expect([m.trips.length, m.moving]).toEqual([2, false]);
+  const at = Array.from({ length: 80 }, () => {
+    const clock = m.clock + 16;
+    const now = arrives(m, clock);
+    m.clock = clock;
+    return now ? clock : 0;
+  }).filter(Boolean);
+  expect(at.length).toBe(1);
+  // Then they stand on the line: until that moment it shows the word before them.
+  expect(at[0]! - m.trips[0]!.t0).toBeGreaterThanOrEqual(950);
+});
+
+it('agents that end in a chat whose wings are shut move nothing there, as nobody sees it; in the open one the others close up', () => {
+  const day = dayOf('four');
+  for (const [unfolded, moves] of [['l3', false], ['l1', true]] as const) {
+    const m = open(day, 1440, 900);
+    m.unfolded = unfolded;
+    m.recount = false;
+    const run = () => {
+      for (let i = 0; i < 300; i++) (tick(m, 16), (m.clock += 16), layout(m), look(m), (m.alive = true));
+    };
+    run();
+    const its = () => (m.byId.get('l1') as Chat).agents.map((a) => [a.hp, a.w, a.u]);
+    const was = its();
+    sync(m, { app: give(day, 'l1', 2).app, transcripts: day.transcripts, project: 'shop' }, NOW);
+    layout(m);
+    const first = its();
+    run();
+    expect([unfolded, JSON.stringify(first) === JSON.stringify(its()), m.moving]).toEqual([unfolded, !moves, false]);
+    expect(its()).not.toEqual(was);
+  }
 });
 
 it('a third row of tools takes its height from the map: no question can be answered under it, a press brings who asks clear of it, and where the buttons go the question begins on the card', () => {

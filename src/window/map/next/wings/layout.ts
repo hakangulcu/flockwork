@@ -6,7 +6,7 @@ import { isMute } from './edge';
 import { glideOn, isOn, onIsle } from './focus';
 import { glideFree, holdFree, nameGround, rowOf, standFree } from './free';
 import { BEHIND } from '../../../../shared/says';
-import { HALVES, MIN, WINGS, ahead, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
+import { HALVES, MIN, WINGS, ahead, calm, clamp, countOf, ease, isLive, isOpen, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, moved, winged } from './paths';
 import { countsOf, listHigh } from './questions';
 import { NOT_HEARD } from '../../../told';
@@ -201,7 +201,7 @@ function sizes(m: Model): void {
       if (c.big) a.listed = !!c.few && (a.st === 'done' || (a.st === 'stopped' && over(0)));
       else a.listed = !c.lone && (a.st === 'done' ? a.listed || c.listOn || over(0) : a.st === 'stopped' && over(1));
       if (c.open < 0.02 && a.listed && !isLive(a)) a.app = 0; // nobody saw it there
-      ease(m, a, 'app', a.listed ? 0 : 1, 5);
+      ease(m, a, 'app', a.listed ? 0 : 1, 5, isLive(a) || isOpen(m, c));
     }
     const high = c.listOn ? cameOf(m, c) : 0;
     ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
@@ -274,7 +274,8 @@ function wings(m: Model, c: Chat): void {
   const kids = ahead(c) > 0;
   const quiet = !m.chats.some((x) => x.works); // nobody is at work: what came out keeps its name
   const bottom = 34; // under the spine there are no words
-  ease(m, c, 'lane', kids && c.agents.length ? 1 : 0, 5);
+  const seen = isOpen(m, c);
+  ease(m, c, 'lane', kids && c.agents.length ? 1 : 0, 5, seen);
   c.ext = { L: H, R: H };
   c.U = c.D = 0; // here only of the wings
   if (!c.agents.length) return;
@@ -328,15 +329,15 @@ function wings(m: Model, c: Chat): void {
         if (HALVES.some((hf) => need(hf) > most * 0.6)) c.lev[sd]++;
       }
     }
-    ease(m, c, sd === 'L' ? 'pL' : 'pR', pitch(), 5);
+    ease(m, c, sd === 'L' ? 'pL' : 'pR', pitch(), 5, seen);
     for (const a of all) {
       let [hp, w, u] = [0, 0, 0];
       if (isLive(a)) [hp, w, u] = [pitch() + extra(a), 1, !big && level(m, 'row') > 30 ? 1 : 0];
       else if (a.indent) hp = a.up!.st === 'work' ? mark : 0;
       else [hp, w] = [a.fold ? mark : rest() + extra(a), !a.fold && (!(big || m.level > 1) || !long(a)) ? 1 : 0];
-      ease(m, a, 'hp', hp, 5);
-      ease(m, a, 'w', w, 5);
-      ease(m, a, 'u', u, 5);
+      ease(m, a, 'hp', hp, 5, seen);
+      ease(m, a, 'w', w, 5, seen);
+      ease(m, a, 'u', u, 5, seen);
     }
 
     const lane = sd === 'L' ? 1 : c.lane!;
@@ -363,7 +364,7 @@ function wings(m: Model, c: Chat): void {
     };
     c.bow[sd] = bow;
     for (const a of all) a.rx = bow - off(a.ry) + (a.indent ? 26 : 0);
-    ease(m, c, sd === 'L' ? 'eL' : 'eR', bow + (sd === 'R' && c.brief.R ? mix(m, 214, 310) : sd === 'L' ? mix(m, 262, 310) : kids ? mix(m, 250, 310) : 330), 7);
+    ease(m, c, sd === 'L' ? 'eL' : 'eR', bow + (sd === 'R' && c.brief.R ? mix(m, 214, 310) : sd === 'L' ? mix(m, 262, 310) : kids ? mix(m, 250, 310) : 330), 7, seen);
     c.ext[sd] = sd === 'L' ? c.eL! : c.eR!;
     c.U = Math.max(c.U, high.up + (teams ? 38 : 0));
     c.D = Math.max(c.D, high.dn);

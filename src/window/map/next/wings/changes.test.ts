@@ -2,6 +2,7 @@
 // all their fields are.
 import { expect, it } from 'vitest';
 import { Sheet, type Pen } from './changes';
+import { Sky, type Comet } from './comets';
 
 const [W, H, FIELD] = [800, 600, 10];
 type Box = [number, number, number, number];
@@ -169,4 +170,34 @@ it('draws nothing while nothing changes, and little for one dot on its way', () 
   for (let x = 20; x < 800; x += 10) expect(frame(x)).toBeLessThan(all / 10);
   sheet.forget();
   expect(frame(800)).toBe(all);
+});
+
+it('what is on its way stays under a card, wherever its own canvas lies, and leaves nothing behind', () => {
+  const sheet = new Sheet();
+  draw(sheet, [{ is: 'line', x: 310, y: 300, colour: 'line', alpha: 1 }]);
+  sheet.comets();
+  Object.assign(sheet, { globalAlpha: 1, fillStyle: 'card' });
+  sheet.beginPath();
+  sheet.roundRect(400, 260, 120, 80, 8);
+  sheet.fill();
+  sheet.show(canvas(), W, H);
+  const g = new Grid();
+  let own: string[] = []; // what is drawn on it now, and how
+  const pen = Object.assign(g, {
+    globalCompositeOperation: 'source-over',
+    clearRect: () => (g.fields.forEach((f) => (f.length = 0)), (own = [])),
+  });
+  const put = g.fill.bind(g);
+  g.fill = () => (own.push(`${pen.globalCompositeOperation} ${g.fillStyle}`), put());
+  const el = { width: 0, height: 0, style: {} as Record<string, string>, getContext: () => pen } as unknown as HTMLCanvasElement;
+  const comet: Comet = { t0: 0, ms: 1000, way: [[200, 150, 300, 150, 400, 150, 500, 150]], look: [1, 100, 150], colour: 'c', head: 'head', wide: 4, r: 6 };
+  const sky = new Sky();
+  // What stands at a place of the map.
+  const at = (x: number, y: number) => g.fields[Math.floor((y - parseInt(el.style.top!)) / FIELD) * (W / FIELD) + Math.floor((x - parseInt(el.style.left!)) / FIELD)]!;
+  sky.draw(el, [comet], 300, 1, sheet, W, H); // it is at 354, 300: before the card
+  expect([el.style.display, parseInt(el.style.left!) > 0, at(355, 300).at(-1)?.includes('head'), own]).toEqual(['block', true, true, ['source-over head']]);
+  sky.draw(el, [comet], 500, 1, sheet, W, H); // at 450, 300: under it
+  expect([at(455, 300).some((q) => q.includes('head')), at(455, 300).at(-1)?.includes('card'), own]).toEqual([true, true, ['source-over head', 'source-atop card']]);
+  sky.draw(el, [], 1000, 1, sheet, W, H);
+  expect([el.style.display, el.width]).toEqual(['none', 0]);
 });

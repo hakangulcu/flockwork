@@ -103,7 +103,8 @@ export function talkRooms(m: Model): void {
   const gap = level(m, 'gap');
   const all = [...new Set([...goal.keys(), ...m.rooms.keys()])].map((key) => {
     const o = { room: m.rooms.get(key) ?? gap };
-    ease(m, o, 'room', goal.get(key) ?? gap, 5);
+    const [a, b] = key.split('|').map((id) => m.isles?.of.get(id));
+    ease(m, o, 'room', goal.get(key) ?? gap, 5, !m.isles || (!!a && a === b)); // between two tasks nobody makes room for a talk (free.ts, talksIn)
     return [key, o.room] as const;
   });
   m.rooms = new Map(all.filter(([key, room]) => goal.has(key) || Math.abs(room - gap) > 0.5));
