@@ -1,6 +1,6 @@
 // The wings of a chat with many agents: every agent is a dot of its team and stays where it is, and only who has news has words
 // beside it, as near to its own dot as the others allow.
-import { HALVES, MIN, WINGS, clamp, ease, isLive, isSilent, lerp, level, one, wide, type Agent, type Chat, type Half, type Model, type Note, type Wing } from './model';
+import { HALVES, MIN, WINGS, clamp, ease, isLive, isOpen, isSilent, lerp, level, one, wide, type Agent, type Chat, type Half, type Model, type Note, type Wing } from './model';
 import { half } from './paths';
 import { grown, wrapAt } from './text';
 import { when, doing, lasted, why } from './world';
@@ -92,6 +92,7 @@ export function spread<T extends Placed>(all: readonly T[], lo: number, hi: numb
 export function calmWings(m: Model, c: Chat): void {
   const Z = m.Z;
   const few = !!c.few;
+  const seen = isOpen(m, c);
   const steps = m.v.dots;
   const room: Record<Half, number> = { up: (m.VH - 76) * 0.56, dn: (m.VH - 76) * 0.45 };
   const lane = level(m, 'lane') * Z;
@@ -99,14 +100,14 @@ export function calmWings(m: Model, c: Chat): void {
   const of = (h: Half, sd: Wing) => c.parts.filter((p) => p.half === h && p.side === sd);
   for (const p of c.parts) p.n = few ? p.list.filter((a) => !a.listed).length : p.list.reduce((n, a) => Math.max(n, a.slot + 1), 0);
   const teams = new Set(c.parts.filter((p) => p.n).map((p) => p.squad));
-  ease(m, c, 'titles', teams.size > 1 || [...teams].some((s) => s.flow) ? 1 : 0, 7);
-  ease(m, c, 'flat', few ? 1 : 0, 7);
+  ease(m, c, 'titles', teams.size > 1 || [...teams].some((s) => s.flow) ? 1 : 0, 7, seen);
+  ease(m, c, 'flat', few ? 1 : 0, 7, seen);
   const HEAD = one(m, 'head') * Z * c.titles!;
   const tight = (P: number) => HALVES.some((h) => WINGS.some((sd) => of(h, sd).reduce((f, p) => f + (p.goesOn || !p.n ? 0 : HEAD) + p.n * P, from(h, sd)) > room[h]));
   if (!m.alive) c.dotStep = 0;
   while (c.dotStep < steps.length - 1 && tight(steps[c.dotStep]!)) c.dotStep++;
   const most = Math.max(1, ...HALVES.flatMap((h) => WINGS.map((sd) => of(h, sd).reduce((n, p) => n + p.n, 0))));
-  ease(m, c, 'dots', few ? clamp(one(m, 'column') / most, steps[c.dotStep]!, one(m, 'column', 1)) : steps[c.dotStep]!, 5);
+  ease(m, c, 'dots', few ? clamp(one(m, 'column') / most, steps[c.dotStep]!, one(m, 'column', 1)) : steps[c.dotStep]!, 5, seen);
   const P = c.dots!;
   const bow = half(m) + wide(m, 'wing-many');
   c.bow = { L: bow, R: bow };
@@ -150,20 +151,20 @@ export function calmWings(m: Model, c: Chat): void {
       const parts = of(h, sd);
       let y = from(h, sd);
       parts.forEach((p, i) => {
-        ease(m, p, 'there', p.n ? 1 : 0, 5);
+        ease(m, p, 'there', p.n ? 1 : 0, 5, seen);
         const head = p.goesOn ? 0 : HEAD * p.there!;
         // Each at its slot, or in a straight column one behind the other.
         let [n, at] = [0, 0];
         for (const a of p.list) {
           const o = slim ? own.get(a) : undefined;
-          if (!few) ease(m, a, 'pos', (a.slot + 0.5) * P, 7);
+          if (!few) ease(m, a, 'pos', (a.slot + 0.5) * P, 7, seen);
           else if (!a.listed) {
-            ease(m, a, 'pos', o ? (up ? at + o.h - 9 * Z * q - gap / 2 : at + 9 * Z * q + gap / 2) : (n + 0.5) * P, 7);
+            ease(m, a, 'pos', o ? (up ? at + o.h - 9 * Z * q - gap / 2 : at + 9 * Z * q + gap / 2) : (n + 0.5) * P, 7, seen);
             n++;
             at += o?.h ?? 0;
           }
         }
-        ease(m, p, 'len', slim ? at : p.n * P, 5);
+        ease(m, p, 'len', slim ? at : p.n * P, 5, seen);
         if (!up) {
           p.head = y;
           y += head;
@@ -203,11 +204,11 @@ export function calmWings(m: Model, c: Chat): void {
           if (o) {
             a.note = o.note;
             if (slim || (a.na ?? 0) < 0.04) a.ny = o.p;
-            ease(m, a, 'ny', o.p, 5);
+            ease(m, a, 'ny', o.p, 5, seen);
             if (few && !up) c.low[sd] = Math.max(c.low[sd], o.p + o.note.h / 2 + 12);
           }
-          ease(m, a, 'na', o ? 1 : 0, 5);
-          ease(m, a, 'w', !isLive(a) && (o || (a.st === 'done' && m.now - (a.end ?? 0) < one(m, 'stay') * MIN)) ? 1 : 0, 5);
+          ease(m, a, 'na', o ? 1 : 0, 5, seen);
+          ease(m, a, 'w', !isLive(a) && (o || (a.st === 'done' && m.now - (a.end ?? 0) < one(m, 'stay') * MIN)) ? 1 : 0, 5, seen);
         }
       });
       if (!parts.some((p) => p.n)) continue;

@@ -853,3 +853,22 @@ it('a tab has the sign of what needs him most, and what has no room goes behind 
   expect(inRow(tabs, [100, 100, 100, 100], 60, null, 390)).toEqual(['a', 'b', 'c']);
   expect(inRow(tabs, [100, 100, 100, 100], 60, 'd', 390)).toEqual(['a', 'b', 'd']);
 });
+
+it('a talk between two tasks makes no room and keeps nothing moving; one within a task does until it has its room', () => {
+  const m = shop().open();
+  const [a, b] = isle(m, 't1').roots;
+  const other = isle(m, OTHER).roots[0]!;
+  const talk = (x: Chat, y: Chat) => {
+    const [p, q] = x.id < y.id ? [x, y] : [y, x];
+    m.talks.set(`${p.id}|${q.id}`, { key: `${p.id}|${q.id}`, a: p, b: q, list: [], count: 1, last: NOW, owed: null, now: true });
+    layout(m);
+    return m.moving;
+  };
+  m.talks.clear();
+  frames(m);
+  const was = stood(m);
+  expect([m.moving, talk(a!, other), moved(m, was)]).toEqual([false, false, []]);
+  expect(talk(a!, b!)).toBe(true);
+  frames(m);
+  expect([m.moving, moved(m, was).length > 0]).toEqual([false, true]);
+});
