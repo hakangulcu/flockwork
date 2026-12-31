@@ -406,13 +406,13 @@ it('lets the chat of a terminal go at once when that goes on with another sessio
 it('gives chats from an earlier version the better name too, but not those that the user named', async () => {
   const dir = repo('code/app');
   const order = `${home}/code/app/docs/plan-for-the-new-search.md read this and say what is missing`;
-  const start4 = '/Users/alice/Desktop/orchestrator/.local/handoff/START.md dosyasını oku ve aynen uygula. Bu turda hiçbir şeyi değiştirme.';
+  const start4 = '/Users/alice/Desktop/my-flockwork/.local/handoff/START.md dosyasını oku ve aynen uygula. Bu turda hiçbir şeyi değiştirme.';
   const start5 = 'Order S4. Start 3 subagents side by side in one step, each of them reads one file.';
   // What the app made of each.
-  const old = [order.slice(0, 60), `${order.slice(0, 60)} (2)`, 'Order S4', '/Users/alice/Desktop/orchestrator/.local/handoff/START.md d.', 'Order S4. Start 3 subagents side by side in one step, each o'];
+  const old = [order.slice(0, 60), `${order.slice(0, 60)} (2)`, 'Order S4', '/Users/alice/Desktop/my-flockwork/.local/handoff/START.md d.', 'Order S4. Start 3 subagents side by side in one step, each o'];
   for (const [i, message] of [order, order, start5, start4, start5].entries()) session(`s-${i + 1}`, dir, message);
   write(fileOf('s-2', dir), { type: 'ai-title', aiTitle: 'Gaps in the search plan' });
-  write(fileOf('s-4', dir), { type: 'custom-title', customTitle: '/Users/alice/Desktop/orchestrator/.local/handoff/START.md d...' });
+  write(fileOf('s-4', dir), { type: 'custom-title', customTitle: '/Users/alice/Desktop/my-flockwork/.local/handoff/START.md d...' });
   await start();
   const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'App', repoPath: dir, baseBranch: 'main' });
   const accountId = h.account('Claude Work').id;

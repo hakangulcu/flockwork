@@ -441,7 +441,7 @@ async function brought<T>(t: TaskBranch, at: MergeCommits, read: (from: string, 
   if (!at.head || !at.base || (await commitOf(repo, `refs/heads/${t.branch}`)) !== at.head || (await commitOf(repo, baseRef)) !== at.base) return null;
   if (await holds(repo, at.head, at.base)) return read(at.base, at.head, {});
   // The base went on: git writes the merged files to a folder of their own, and nothing to the repository.
-  const objects = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-objects-'));
+  const objects = mkdtempSync(path.join(os.tmpdir(), 'flockwork-objects-'));
   try {
     const own = path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'objects'])).out);
     const env = { GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(own) }; // quoted: it may hold a colon

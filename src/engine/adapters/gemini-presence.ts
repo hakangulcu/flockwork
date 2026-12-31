@@ -1,9 +1,9 @@
-// Detects Gemini (`agy`) conversations running outside Orchestrator. Read only.
+// Detects Gemini (`agy`) conversations running outside Flockwork. Read only.
 //
 // A running `agy` holds <antigravity-cli>/presence/<conversationId>.lock open (a 0-byte file that stays
 // after exit, so its existence proves nothing). We inspect open descriptors with a single read-only `lsof`
 // call: it works regardless of lock type (flock, fcntl, or plain open fd), never contests the lock, and
-// reports the holder's PID so Orchestrator's own `agy` processes are excluded. If `lsof` cannot run or no
+// reports the holder's PID so Flockwork's own `agy` processes are excluded. If `lsof` cannot run or no
 // lock file exists for a session, we fall back to checking recent writes (mtime) on the session's log/DB
 // files. Never reads any key, token or credential file.
 

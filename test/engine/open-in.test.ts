@@ -16,7 +16,7 @@ afterEach(async () => {
 
 // Nothing opens: what `open` would get is written down.
 async function world(apps: string[], dataName = 'data') {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-open-')));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'flockwork-open-')));
   roots.push(root);
   const dataDir = path.join(root, dataName);
   const folder = path.join(root, 'Applications');

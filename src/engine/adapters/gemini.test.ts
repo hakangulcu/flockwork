@@ -52,7 +52,7 @@ function setup(body: Record<string, unknown>, options: GeminiAdapterOptions = {}
       permissionMode: 'manual',
       readOnly: false,
       resumeSessionId: null,
-      instructions: 'You are a chat in Orchestrator.',
+      instructions: 'You are a chat in Flockwork.',
       mcp: MCP,
       saveImage: images.saveImage,
       ...options,
@@ -140,7 +140,7 @@ describe('gemini adapter', () => {
     chat.answerPermission(requestId, false);
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
 
-    expect(requests('session/prompt')[0].prompt[0].text).toBe('You are a chat in Orchestrator.\n\n---\n\nList the chats');
+    expect(requests('session/prompt')[0].prompt[0].text).toBe('You are a chat in Flockwork.\n\n---\n\nList the chats');
     expect(records().filter((r) => r.kind === 'answer')).toEqual([
       { kind: 'answer', answer: { outcome: { outcome: 'selected', optionId: 'allow' } } },
       { kind: 'answer', answer: { outcome: { outcome: 'selected', optionId: 'deny' } } },
@@ -278,7 +278,7 @@ describe('gemini adapter', () => {
     await waitFor(() => events.filter((e) => e.type === 'turn_end').length === 2);
     expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual([
       '/review the parser',
-      'You are a chat in Orchestrator.\n\n---\n\nFirst',
+      'You are a chat in Flockwork.\n\n---\n\nFirst',
       'Second',
       '/compact',
       'Third',
@@ -1305,7 +1305,7 @@ describe('gemini adapter', () => {
     expect(screenSettings.enableTerminalSandbox).toBe(true);
     expect(screenSettings.allowNonWorkspaceAccess).toBe(false);
 
-    // Owner later removes `Bash(sudo *)` and turns off enableTerminalSandbox in primary -> removed from secondary because Orchestrator added them, while owner's `Bash(own *)` stays!
+    // Owner later removes `Bash(sudo *)` and turns off enableTerminalSandbox in primary -> removed from secondary because Flockwork added them, while owner's `Bash(own *)` stays!
     fs.writeFileSync(
       path.join(home, '.gemini/antigravity-cli/settings.json'),
       JSON.stringify({
@@ -1335,7 +1335,7 @@ describe('gemini adapter', () => {
     expect(fs.readFileSync(path.join(sharedDir, '.gemini/config/AGENTS.md'), 'utf8')).toBe('# personal rules\n');
     expect(fs.lstatSync(path.join(sharedDir, '.gemini/config/plugins')).isSymbolicLink()).toBe(true);
 
-    // Turning sharing OFF removes everything Orchestrator put there: app-added allow rules, unchanged managed mcp_config.json,
+    // Turning sharing OFF removes everything Flockwork put there: app-added allow rules, unchanged managed mcp_config.json,
     // and shared folder symlinks pointing to ~/.gemini, while keeping hooks, owner-edited files, and custom symlinks.
     const customSkillsTarget = tempDir();
     fs.symlinkSync(customSkillsTarget, path.join(sharedDir, '.gemini/config/skills'));
@@ -1806,7 +1806,7 @@ describe('gemini adapter', () => {
       const [found] = await find();
       expect(await adapter.describeSession!(acc, { ...found!, sessionId: 'held-1' })).toMatchObject({ sessionId: 'held-1', title: 'held-1', openElsewhere: true });
 
-      // Orchestrator's own agy PID is never reported as open elsewhere.
+      // Flockwork's own agy PID is never reported as open elsewhere.
       ownGeminiPids.add(holder.pid!);
       try {
         expect(await find()).toEqual([]);

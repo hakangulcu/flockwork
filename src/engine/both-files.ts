@@ -45,7 +45,7 @@ async function openIn(folder: string, skip: ReadonlySet<string>, opts: GitOption
   if (status.raw.includes('\ufffd')) throw new CannotCopy('A file there has a name that cannot be read.');
   const hidden = (await hiddenIn(folder, GIT_LIMITS.write)).filter((f) => !skip.has(f));
   const found = split(status.raw).map((l) => ({ code: l.slice(0, 2), file: l.slice(3) }));
-  const tmp = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-index-'));
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'flockwork-index-'));
   try {
     const index = path.join(tmp, 'index');
     if (existsSync(path.join(dir, 'index'))) copyFileSync(path.join(dir, 'index'), index);
@@ -68,7 +68,7 @@ async function openIn(folder: string, skip: ReadonlySet<string>, opts: GitOption
 
 // What git writes goes to a folder of its own, which goes afterwards.
 async function aside<T>(folder: string, opts: GitOptions, read: (opts: GitOptions) => Promise<T>): Promise<T> {
-  const objects = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-objects-'));
+  const objects = mkdtempSync(path.join(os.tmpdir(), 'flockwork-objects-'));
   try {
     const own = path.resolve(folder, need(await git(folder, ['rev-parse', '--git-path', 'objects'], opts), 'find its store').out);
     return await read({ ...opts, env: { ...opts.env, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(own) } });

@@ -12,7 +12,7 @@ import { openLog } from '../../src/main/log.js';
 import type { Account, AppState, WindowCommandBody } from '../../src/shared/protocol.js';
 import { makeRepo } from './harness.js';
 
-const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'orchestrator-life-'));
+const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'flockwork-life-'));
 
 describe('the data folder lock', () => {
   it('is held by a live engine, and taken over from a dead one or a reused pid', async () => {

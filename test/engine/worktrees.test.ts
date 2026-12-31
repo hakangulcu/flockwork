@@ -13,7 +13,7 @@ let root: string;
 let repo: string;
 let origin: string;
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-trees-')));
+  root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'flockwork-trees-')));
   ({ origin, repo } = makeRepo(root));
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));

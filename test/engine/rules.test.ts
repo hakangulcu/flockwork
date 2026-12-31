@@ -1969,7 +1969,7 @@ describe('account models', () => {
   };
 
   async function startRealEngine(opts: { claudeBody: Record<string, unknown>; geminiBody: Record<string, unknown>; geminiModelsBody?: Record<string, unknown> }) {
-    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-rules-models-'));
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-rules-models-'));
     let server: Awaited<ReturnType<typeof startServer>> | undefined;
     let engine: Engine | undefined;
     let store: Store | undefined;
@@ -3747,7 +3747,7 @@ describe('moving a chat to another account', () => {
 
     // 2. Manual move from Gemini 2 to Gemini 3:
     // (a) A non-session-load error (e.g. typo in mcp_config.json or timeout) does NOT delete the copy: chat crashes and keeps the copy for retry!
-    // (b) A typed SessionLoadError from session/load DOES clean up the copy and fall back to Orchestrator summary!
+    // (b) A typed SessionLoadError from session/load DOES clean up the copy and fall back to Flockwork's summary!
     h.gemini.silent = false;
     const origStart = h.gemini.start.bind(h.gemini);
     let startAttempt = 0;
@@ -3776,7 +3776,7 @@ describe('moving a chat to another account', () => {
     expect(fs.existsSync(dst3Db)).toBe(true);
     expect(h.chat('Gem').sessionId).toBe(sid);
 
-    // Attempt 2 (SessionLoadError): deletes copy and falls back to Orchestrator summary!
+    // Attempt 2 (SessionLoadError): deletes copy and falls back to Flockwork's summary!
     await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'keep going' });
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Gem' && t.result === 'answered from summary'), 'fallback completed');
     expect(startAttempt).toBe(2);

@@ -214,7 +214,7 @@ export function runCommand(
 
 // A new empty folder for a CLI run that must not touch any project (probes, listings).
 export async function withEmptyDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
-  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'orchestrator-'));
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'flockwork-'));
   try {
     return await fn(dir);
   } finally {

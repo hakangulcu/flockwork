@@ -41,7 +41,7 @@ interface Pull {
 
 // A project whose files a.txt to d.txt have twelve lines each, a task in it, and a folder where the others work.
 async function world(opts: { mergeLook?: { firstMs: number; waitingMs: number; usualMs: number }; trusts?: boolean } = {}) {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-meanwhile-')));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'flockwork-meanwhile-')));
   roots.push(root);
   const [dataDir, file] = ['data', 'github.json'].map((x) => path.join(root, x)) as [string, string];
   const gh = fakeGh(path.join(root, 'gh'), file);

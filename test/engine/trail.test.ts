@@ -84,7 +84,7 @@ function story() {
   message(`run-Gem-${seq}-answer`, 'Gem', 'Lead', 'answer', 'Looks fine', { replyTo: `run-Gem-${seq}` });
   lines('Lead', back('5', 'Looks fine'));
   lines('Lead', call('6', 'Edit', { file_path: '/r/a.ts' }), back('6', '', true, '/r/a.ts'), call('7', 'Bash', { command: 'npm test' }), back('7', '1 failed', false), call('8', 'Edit', { file_path: '/r/a.ts' }), back('8', '', true, '/r/a.ts'), call('9', 'Bash', { command: 'npm test' }), back('9'));
-  lines('Lead', { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'git push' } }, call('10', 'Bash', { command: 'git push' }), { type: 'permission_closed', requestId: 'p', allow: false }, back('10', 'The user refused this in Orchestrator.', false), call('11', 'Bash', { command: 'git commit -m fix' }), back('11'), says('Fixed.'), end);
+  lines('Lead', { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'git push' } }, call('10', 'Bash', { command: 'git push' }), { type: 'permission_closed', requestId: 'p', allow: false }, back('10', 'The user refused this in Flockwork.', false), call('11', 'Bash', { command: 'git commit -m fix' }), back('11'), says('Fixed.'), end);
   lines('Lead', user('Now the docs'), call('12', 'Write', { file_path: '/r/README.md' }), back('12', '', true, '/r/README.md'), says('Written'), end);
   return { order, beta };
 }

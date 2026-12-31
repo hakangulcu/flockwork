@@ -203,7 +203,7 @@ describe('a shell command of the user', () => {
       await h.waitFor(() => !records.some((r) => alive(r.pid)), 'the shells ended');
       // The data as a killed engine leaves it.
       store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
       copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
       const left = new Store(copy);
       for (const r of records) {

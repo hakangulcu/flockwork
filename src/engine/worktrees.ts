@@ -90,7 +90,7 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
     return Promise.resolve({ ok: false, out: '', raw: '', err: 'its project is not trusted yet', timedOut: false });
   }
   return new Promise((resolve) => {
-    const dir = outlive ? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-git-')) : null;
+    const dir = outlive ? mkdtempSync(path.join(os.tmpdir(), 'flockwork-git-')) : null;
     const file = dir ? openSync(path.join(dir, 'out'), 'w') : null;
     const given = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env, ...(trusted ? {} : NO_REMOTE) };
     const child = spawn(gitCommand(), args, {

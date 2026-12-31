@@ -371,7 +371,7 @@ describe('CLIs a dead engine left behind', () => {
       await h.setup({ A: 'Claude Work' });
       expect(await h.waitFor(() => store.listProcesses()[0], 'the record')).toMatchObject({ pid: cli.pid, chatId: h.chat('A').id });
       store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
       copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
       two = await startHarness({ dataDir: copy });
       await two.cmd({ type: 'send', chatId: two.chat('A').id, text: 'go' });
@@ -777,7 +777,7 @@ describe('accounts', () => {
 
   // A Mac home with the default Claude folder, a ~/.claude-personal with a config, and agy in ~/.local/bin.
   const fakeHome = () => {
-    const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
+    const home = mkdtempSync(path.join(os.tmpdir(), 'flockwork-home-'));
     mkdirSync(path.join(home, '.claude'));
     mkdirSync(path.join(home, '.claude-personal'));
     writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
@@ -789,7 +789,7 @@ describe('accounts', () => {
 
   it('adds the accounts found on this Mac that accounts.json lacks, on every start and on a rescan, keeping what the user wrote', async () => {
     const home = fakeHome();
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-data-'));
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'flockwork-data-'));
     const file = path.join(dataDir, 'accounts.json');
     // Written on a first start before anything was installed: it must not freeze detection.
     writeFileSync(file, '[]');
@@ -811,7 +811,7 @@ describe('accounts', () => {
     expect(loadAccountEntries(dataDir, home, '').map((a) => a.name)).toEqual(['Linked', 'Claude', 'Gemini']);
 
     // Nothing found at start; Rescan in Setup adds what was installed since, without a restart, and checks it.
-    const bare = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
+    const bare = mkdtempSync(path.join(os.tmpdir(), 'flockwork-home-'));
     let scanHome = bare;
     h = await startHarness({ accounts: [], rescanAccounts: () => loadAccountEntries(h.dataDir, scanHome, '') });
     expect(h.engine.snapshot().accounts).toEqual([]);
@@ -1496,7 +1496,7 @@ describe('accounts', () => {
     writeFileSync(path.join(home, '.gemini-notes', 'notes.txt'), 'keep');
     writeFileSync(path.join(home, '.gemini-file'), 'keep');
 
-    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-gem-'));
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'flockwork-gem-'));
     // Rejects configDir pointing to ~/.gemini in accounts.json.
     writeFileSync(path.join(dataDir, 'accounts.json'), JSON.stringify([{ name: 'Bad', provider: 'gemini', configDir: '~/.gemini' }]));
     expect(() => loadAccountEntries(dataDir, home, '')).toThrow(/configDir to ~\/\.gemini/);

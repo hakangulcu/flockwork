@@ -540,7 +540,7 @@ export async function startHarness(
     trusts?: boolean; // false: the user has not trusted the projects that `cmd` makes. Else he does at once
   } = {},
 ): Promise<Harness> {
-  const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+  const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
   const home = opts.home ?? dataDir;
   const store = new Store(dataDir);
   const gitRoot = path.join(dataDir, 'git');
@@ -707,7 +707,7 @@ export function killedNow(h: Harness): string {
   const store = new Store(h.dataDir);
   store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   store.close();
-  const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+  const copy = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
   cpSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
   const left = new Store(copy);
   for (const p of left.listProcesses()) left.putProcess({ ...p, engine: { ...p.engine, pid: 99_999_999 } });

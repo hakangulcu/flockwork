@@ -451,7 +451,7 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
   const findCommand = () => findCli(options.command ?? 'claude', home);
   const newDir = () => {
     if (options.configDir) mkdirSync(options.configDir, { recursive: true, mode: 0o700 });
-    return mkdtempSync(options.configDir ? path.join(options.configDir, 'local-chat-') : path.join(os.tmpdir(), 'orchestrator-local-'));
+    return mkdtempSync(options.configDir ? path.join(options.configDir, 'local-chat-') : path.join(os.tmpdir(), 'flockwork-local-'));
   };
 
   // Live /api/ps cache by normalized baseUrl so turns pick up the loaded model's actual context_length.
