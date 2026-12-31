@@ -446,10 +446,10 @@ export function listProcesses(): Promise<Process[]> {
 }
 
 // The processes whose executable has a name that is this pattern. Null: pgrep failed. It ends with 1 when there is none.
-export function pidsNamed(pattern: string): Promise<number[] | null> {
+export function pidsNamed(pattern: string, pgrep = '/usr/bin/pgrep'): Promise<number[] | null> {
   return new Promise((resolve) => {
     try {
-      execFile('/usr/bin/pgrep', ['-a', '-x', pattern], { timeout: 10_000 }, (err, stdout) => resolve(err && err.code !== 1 ? null : String(stdout).split('\n').filter(Boolean).map(Number)));
+      execFile(pgrep, ['-a', '-x', pattern], { timeout: 10_000 }, (err, stdout) => resolve(err && err.code !== 1 ? null : String(stdout).split('\n').filter(Boolean).map(Number)));
     } catch {
       resolve(null);
     }
