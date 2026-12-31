@@ -1006,6 +1006,12 @@ describe('gemini adapter', () => {
       },
     };
     const ok = setup({ usage: sample });
+    // While it runs it counts as the app's own, so that nobody looks for a session that it could have open.
+    const before = new Set(ownGeminiPids);
+    const asks = ok.adapter.readLimits!(account('gemini'));
+    await vi.waitFor(() => expect(ownGeminiPids.size).toBe(before.size + 1), { interval: 1 });
+    await asks;
+    expect(ownGeminiPids).toEqual(before);
     expect(await ok.adapter.readLimits!(account('gemini'))).toEqual({
       fiveHour: { usedPct: 0, resetsAt: null },
       weekly: { usedPct: 27, resetsAt: '2026-12-21T16:06:10Z' },
@@ -1886,6 +1892,8 @@ describe('gemini adapter', () => {
       // agy under another name on disk, and the real pgrep.
       runs('agy-of-a-very-long-name');
       expect(await geminiOpenSigns([acc], home, '/bin/agy-of-a-very-long-name', opts)).toContain(String(child.pid));
+      runs('AGY');
+      expect(await geminiOpenSigns([acc], home, null, opts)).toContain(String(child.pid));
       expect(await geminiOpenSigns([acc], home, '/bin/sleep', { ownPids: new Set() })).toContain(String(child.pid));
     } finally {
       vi.useRealTimers();

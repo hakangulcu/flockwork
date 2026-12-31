@@ -283,6 +283,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
             env: envFor(account),
             timeoutMs: opts?.timeoutMs ?? 15_000,
             signal: opts?.signal,
+            own: ownGeminiPids, // it holds no session, so nobody need look what it has open
           });
           return parseAgyUsageJson(out);
         } catch (error) {
