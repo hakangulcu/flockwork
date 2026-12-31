@@ -455,7 +455,7 @@ function main() {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        additionalArguments: [`--times=${macTimes()}`, `--home=${os.homedir()}`],
+        additionalArguments: [`--times=${macTimes()}`, `--home=${os.homedir()}`, '--channels=flockwork'], // the last: how CHANNELS begin (preload.cts)
       },
     });
     const free = (d: Electron.Display) => d.workArea;

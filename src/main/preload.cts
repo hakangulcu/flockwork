@@ -1,33 +1,37 @@
 // Runs in the sandboxed window before the page. Gives the page a small, fixed API and nothing else.
 // CommonJS on purpose: sandboxed preload scripts cannot be ES modules.
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
-import type { ConnectionInfo, EngineState, NewBuild, NotesOff, OrchCommand, OrchestratorBridge, ShellLines } from './bridge.js';
+import type { ConnectionInfo, EngineState, FlockworkBridge, NewBuild, NotesOff, OrchCommand, ShellLines } from './bridge.js';
+
+// After an update the app of the earlier version runs on until Restart. When its page loads again it gets this file, and still
+// listens under the app's earlier name: without this the page would show the demo instead of the user's chats.
+const called = process.argv.includes('--channels=flockwork') ? 'flockwork' : 'orchestrator';
 
 // Kept in step with CHANNELS in bridge.ts (a sandboxed preload cannot import other files).
 const CH = {
-  connection: 'orchestrator:connection',
-  running: 'orchestrator:running',
-  awake: 'orchestrator:awake',
-  unsaved: 'orchestrator:unsaved',
-  notify: 'orchestrator:notify',
-  needsYou: 'orchestrator:needs-you',
-  notesOff: 'orchestrator:notes-off',
-  reader: 'orchestrator:reader',
-  lastRun: 'orchestrator:last-run',
-  openChat: 'orchestrator:open-chat',
-  engineState: 'orchestrator:engine-state',
-  retryEngine: 'orchestrator:retry-engine',
-  useDemo: 'orchestrator:use-demo',
-  pickFolder: 'orchestrator:pick-folder',
-  openPage: 'orchestrator:open-page',
-  openProduct: 'orchestrator:open-product',
-  newBuild: 'orchestrator:new-build',
-  restart: 'orchestrator:restart',
-  orchCommand: 'orchestrator:orch-command',
-  shellLines: 'orchestrator:shell-lines',
-  zoomed: 'orchestrator:zoomed',
-  small: 'orchestrator:small',
-  pin: 'orchestrator:pin',
+  connection: `${called}:connection`,
+  running: `${called}:running`,
+  awake: `${called}:awake`,
+  unsaved: `${called}:unsaved`,
+  notify: `${called}:notify`,
+  needsYou: `${called}:needs-you`,
+  notesOff: `${called}:notes-off`,
+  reader: `${called}:reader`,
+  lastRun: `${called}:last-run`,
+  openChat: `${called}:open-chat`,
+  engineState: `${called}:engine-state`,
+  retryEngine: `${called}:retry-engine`,
+  useDemo: `${called}:use-demo`,
+  pickFolder: `${called}:pick-folder`,
+  openPage: `${called}:open-page`,
+  openProduct: `${called}:open-product`,
+  newBuild: `${called}:new-build`,
+  restart: `${called}:restart`,
+  orchCommand: `${called}:orch-command`,
+  shellLines: `${called}:shell-lines`,
+  zoomed: `${called}:zoomed`,
+  small: `${called}:small`,
+  pin: `${called}:pin`,
 };
 
 const listen = <T,>(channel: string, listener: (value: T) => void) => {
@@ -38,7 +42,7 @@ const listen = <T,>(channel: string, listener: (value: T) => void) => {
   };
 };
 
-const bridge: OrchestratorBridge = {
+const bridge: FlockworkBridge = {
   times: process.argv.find((a) => a.startsWith('--times='))?.slice('--times='.length),
   home: process.argv.find((a) => a.startsWith('--home='))?.slice('--home='.length),
   connection: () => ipcRenderer.invoke(CH.connection) as Promise<ConnectionInfo>,
@@ -84,4 +88,4 @@ const bridge: OrchestratorBridge = {
   restart: () => ipcRenderer.send(CH.restart),
 };
 
-contextBridge.exposeInMainWorld('orchestrator', bridge);
+contextBridge.exposeInMainWorld('flockwork', bridge);

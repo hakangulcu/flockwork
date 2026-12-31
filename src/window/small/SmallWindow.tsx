@@ -1,7 +1,7 @@
 // The app as a small window beside the editor: from above, by how much it calls him, who needs him, what is finished, what is at
 // work and the rest of the week. It answers nothing: a press on a row brings the whole window, with that chat or task open.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import type { OrchestratorBridge } from '../../main/bridge';
+import type { FlockworkBridge } from '../../main/bridge';
 import type { Id } from '../../shared/protocol';
 import { Sign } from '../calm/parts';
 import { WorkSign, type WorkIs } from '../calm/work';
@@ -25,7 +25,7 @@ export interface SmallWindowProps {
   since: string;
   projects: readonly Id[]; // in the order of the tabs
   note: string; // what the app itself has to say
-  bridge?: Pick<OrchestratorBridge, 'onPin' | 'setPin'>;
+  bridge?: Pick<FlockworkBridge, 'onPin' | 'setPin'>;
   onRow(row: Pick<Row, 'thing' | 'opens'>, by: By): void;
   onWhole(by: By): void;
   onFoot(to: 'settings' | 'night', by: By): void;

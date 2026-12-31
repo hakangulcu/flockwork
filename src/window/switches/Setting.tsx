@@ -47,7 +47,7 @@ export function LeftFolders({ model, rules, run }: { model: Model; rules: RuleDr
 function Stays({ mix, product, words, run }: { mix: MixState; product: string; words: Part[]; run: Run }) {
   const [away, setAway] = useState(false);
   const [error, setError] = useState('');
-  const bridge = globalThis.window?.orchestrator;
+  const bridge = globalThis.window?.flockwork;
   return (
     <div className="mx-stays">
       <p title={literal(mix.problem?.replaceAll('`', '') ?? mix.loses.join('\n')) || undefined}>

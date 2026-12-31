@@ -1,4 +1,4 @@
-// An Orchestrator of the run's own: the built engine on its own data folder, the built window at an address on this Mac, and a
+// A Flockwork of the run's own: the built engine on its own data folder, the built window at an address on this Mac, and a
 // connection as a window has it. It never touches the user's running app.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
@@ -7,13 +7,13 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import { WebSocket } from 'ws';
-import type { ConnectionInfo, OrchestratorBridge } from '../../src/main/bridge.js';
+import type { ConnectionInfo, FlockworkBridge } from '../../src/main/bridge.js';
 import { PROTOCOL_VERSION, type AccountLimits, type AppState, type Chat, type ChatAgent, type EngineEvent, type EngineReady, type Id, type Message, type Project, type TranscriptEvent, type WindowCommandBody } from '../../src/shared/protocol.js';
 
 const DIST = path.resolve(import.meta.dirname, '../../dist');
 // The window without Electron: what its preload script would give it. It has the type of the real one, so that nothing the window
 // calls is missing. The page gets it as text: it uses nothing from outside itself.
-const bridge = (): OrchestratorBridge => {
+const bridge = (): FlockworkBridge => {
   const none = () => () => {};
   const no = async () => {
     throw new Error('Not in the real test.');
@@ -55,7 +55,7 @@ const bridge = (): OrchestratorBridge => {
     restart() {},
   };
 };
-const BRIDGE = `<script>window.orchestrator = (${bridge})()</script>`;
+const BRIDGE = `<script>window.flockwork = (${bridge})()</script>`;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
 export class TestApp {

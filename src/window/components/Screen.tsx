@@ -439,7 +439,7 @@ function Live({ c, run, his, onWide, asks, takesKeys, draft, onDrafted }: { c: C
     const drop = (e: DragEvent) => {
       if (!e.dataTransfer?.files.length) return;
       e.preventDefault();
-      const paths = [...e.dataTransfer.files].flatMap((f) => window.orchestrator?.pathOf(f) || []);
+      const paths = [...e.dataTransfer.files].flatMap((f) => window.flockwork?.pathOf(f) || []);
       if (paths.length) insert(paths.map((p) => `${typedPath(p)} `).join(''));
       term.focus();
       fit(true);

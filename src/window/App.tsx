@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { flushSync } from 'react-dom';
 import { OTHER } from '../shared/arranged';
 import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
-import type { EngineState, OrchestratorBridge } from '../main/bridge';
+import type { EngineState, FlockworkBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
 import { taken } from './allowGuard';
 import { AllProjects } from './components/AllProjects';
@@ -119,7 +119,7 @@ const NOT_MS = 2000; // it did not change
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
-export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge; lookedAt?: string }) {
+export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: string | null; bridge?: FlockworkBridge; lookedAt?: string }) {
   const [client, give] = useReducer(reduce, initialState);
   const waits = useRef<Turns>(null); // events that nobody waits for: they come in together
   const dispatch = useCallback((a: ClientAction) => {
@@ -2279,7 +2279,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 }
 
 // The engine did not start and the app stopped trying: say so, and let the user choose what next.
-export function EngineDown({ reason, bridge }: { reason: string; bridge: OrchestratorBridge }) {
+export function EngineDown({ reason, bridge }: { reason: string; bridge: FlockworkBridge }) {
   return (
     <>
       <Bare />
