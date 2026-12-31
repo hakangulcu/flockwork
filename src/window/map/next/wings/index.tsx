@@ -506,6 +506,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const beat = useRef(() => {});
   beat.current = () => {
     if (document.hidden || behind.current) return;
+    run.current.sheet.forget(); // where a line goes over the edge of a place that was drawn again its smoothing can be a shade off
     take();
     if (shows && isLate(looked, isBusy(model.current!))) anew();
   };
