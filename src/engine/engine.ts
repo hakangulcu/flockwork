@@ -1246,7 +1246,8 @@ export class Engine {
         adapterOf: (a) => this.adapters[a.provider],
         foundChats: () => [...this.chats.values()].filter((c) => c.found),
         leftChats: () => this.leftChats(),
-        holds: (_, sessionId) => this.sessionTaken(sessionId),
+        holds: (sessionId) => this.sessionTaken(sessionId),
+        held: () => new Set(this.takenSessions()),
         goneWorktree: (cwd) => this.goneWorktree(cwd),
         removedProjectAt: (folder) => this.removedProjectAt(folder),
         show: async (session, chat, place) => (typeof place !== 'string' && this.called.ignored(session.sessionId) ? null : this.showFound(session, chat, place)),
@@ -9499,11 +9500,17 @@ export class Engine {
   // Does a chat of the app hold this session, or one that the user took out of it? On whatever account: a chat that moves takes
   // a copy with the same id along, and a copy of an outside chat stands for that.
   private sessionTaken(sessionId: string): boolean {
-    const left = new Set(this.leftChats());
-    return [...this.chats.values(), ...this.removed.values()].some((c) => {
-      if ((c.found && !this.removed.has(c.id)) || left.has(c)) return false;
-      return c.sessionId === sessionId || c.importedFrom?.sessionId === sessionId || (!c.sessionId && !c.removedAt && this.store.handoff(c.id)?.fork?.sourceSessionId === sessionId);
-    });
+    for (const its of this.takenSessions()) if (its === sessionId) return true;
+    return false;
+  }
+  private *takenSessions(): Generator<string> {
+    for (const chats of [this.chats, this.removed]) {
+      for (const c of chats.values()) {
+        if (c.found && (!this.removed.has(c.id) || this.hasLeft(c))) continue;
+        const source = c.sessionId || c.removedAt ? undefined : this.store.handoff(c.id)?.fork?.sourceSessionId;
+        for (const id of [c.sessionId, c.importedFrom?.sessionId, source]) if (id) yield id;
+      }
+    }
   }
 
   // For a folder that is gone and was in a task's worktree (<worktrees>/<project>/<name of its branch>): the repository of the
@@ -9524,7 +9531,11 @@ export class Engine {
   }
 
   private leftChats(): Chat[] {
-    return [...this.removed.values()].filter((c) => c.found && c.leftAt && !c.removedAt && !this.removedProjects.has(c.projectId));
+    return [...this.removed.values()].filter((c) => this.hasLeft(c));
+  }
+  // Of one that is off the map.
+  private hasLeft(c: Chat): boolean {
+    return !!c.found && !!c.leftAt && !c.removedAt && !this.removedProjects.has(c.projectId);
   }
 
   /* ---------- chats that are open outside the app, shown by themselves (finder.ts) ---------- */
