@@ -270,8 +270,8 @@ export class Store {
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
       this.db.exec(`PRAGMA journal_size_limit = ${WAL_BYTES};`);
       this.migrate(this.file);
-      // Lines that never got their chat.
-      this.db.exec(`DELETE FROM transcript WHERE chat_id IN (SELECT substr(key, ${AHEAD.length + 1}) FROM settings WHERE key LIKE '${AHEAD}%'); DELETE FROM settings WHERE key LIKE '${AHEAD}%'`);
+      // Lines that never got their chat. To look for them in the transcripts takes long when the file is not in memory yet.
+      if (this.settingsFrom(AHEAD).length) this.db.exec(`DELETE FROM transcript WHERE chat_id IN (SELECT substr(key, ${AHEAD.length + 1}) FROM settings WHERE key LIKE '${AHEAD}%'); DELETE FROM settings WHERE key LIKE '${AHEAD}%'`);
       dropOldCopies(dataDir);
     } catch (err) {
       this.db.close();

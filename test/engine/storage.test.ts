@@ -1,6 +1,7 @@
 // What the engine does when its database cannot be written.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -183,6 +184,24 @@ it('a start prepares no statement again for each chat', async () => {
   for (const [sql] of prepared.mock.calls) times.set(sql, (times.get(sql) ?? 0) + 1);
   prepared.mockRestore();
   expect([...times].filter(([, n]) => n >= names.length)).toEqual([]);
+});
+
+it('lines whose chat never came are gone after a start, and one that has none deletes nothing', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'orch-ahead-'));
+  after.push(() => rmSync(dir, { recursive: true, force: true }));
+  let store = new Store(dir);
+  const id = await store.linesAhead([{ at: new Date().toISOString(), item: { type: 'note', text: 'from before' } }]);
+  store.close();
+  const ran = vi.spyOn(DatabaseSync.prototype, 'exec');
+  const deletes = () => ran.mock.calls.splice(0).filter(([sql]) => sql.includes('DELETE FROM transcript')).length;
+  store = new Store(dir);
+  expect([store.lastSeq(id), store.settingsFrom('ahead:'), deletes()]).toEqual([0, [], 1]);
+  store.close();
+  store = new Store(dir);
+  store.close();
+  const again = deletes();
+  ran.mockRestore();
+  expect(again).toBe(0);
 });
 
 // B's ask waits in A for the next turn when A's turn ends in a database that takes no write.
