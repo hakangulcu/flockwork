@@ -3,7 +3,7 @@
 // - the clock and the timers: they move only by pass(), and only once all that is ready has run;
 // - random ids and tokens: numbers from the seed, in the order they are asked for;
 // - other programs: git runs for real, but one at a time, when its made-up time is over, and with that time in its commits;
-//   ps and lsof answer from the room's own list of processes; a shell knows a few words (Shell); nothing else can start.
+//   ps, pgrep and lsof answer from the room's own list of processes; a shell knows a few words (Shell); nothing else can start.
 //   No signal leaves the room;
 // - files read or watched in the background: done at once. A file's times are the room's, and so are its numbers.
 import childProcess from 'node:child_process';
@@ -133,6 +133,7 @@ const seen = new Map(); // a time of a file that was written in the room -> when
 const last = new Map(); // inode -> the last of these
 const numbers = new Map(); // inode -> its number here
 function stamped(st) {
+  if (typeof st?.mtimeMs === 'bigint') return bigStamped(st);
   if (!st || typeof st.mtimeMs !== 'number') return st;
   const time = (ms) => {
     if (ms < realNow - 1000) return ms;
@@ -149,6 +150,12 @@ function stamped(st) {
   Object.assign(st, { mtimeMs, ctimeMs, birthtimeMs, atimeMs: mtimeMs, ino: numbers.get(st.ino), dev: 1 });
   for (const k of ['mtime', 'ctime', 'birthtime', 'atime']) Object.defineProperty(st, k, { value: new RealDate(st[`${k}Ms`]), configurable: true });
   return st;
+}
+// Which folder it is (trust.ts), in numbers of their own: those of the files hang on which file is asked about first.
+const folders = new Map();
+function bigStamped(st) {
+  if (!folders.has(st.ino)) folders.set(st.ino, BigInt(folders.size + 1));
+  return Object.assign(st, { ino: folders.get(st.ino), birthtimeNs: 0n });
 }
 const watchers = new Map(); // file -> who watches it
 export const files = {
@@ -279,6 +286,8 @@ function ps(args) {
   if (!line) throw new Error(`The room does not know ps ${args.join(' ')}`);
   return [...processes.all.values()].filter((p) => !only || only.includes(p.pid)).map((p) => `${line(p)}\n`).join('');
 }
+
+const pgrep = (names) => [...processes.all.values()].filter((p) => new RegExp(`^(?:${names})$`).test(path.basename(p.command.split(' ')[0]))).map((p) => `${p.pid}\n`).join('');
 
 // Which files a process holds open (its `files` and `cwd`), asked by process or by file.
 function lsof(args) {
@@ -449,7 +458,7 @@ function roomPrograms() {
   };
   childProcess.execFile = (command, args, options, done = options) => {
     const name = path.basename(command);
-    const out = name === 'ps' ? ps(args) : name === 'lsof' ? lsof(args) : null;
+    const out = name === 'ps' ? ps(args) : name === 'lsof' ? lsof(args) : name === 'pgrep' ? pgrep(args.at(-1)) : null;
     const err = out === null ? Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' }) : out ? null : Object.assign(new Error('none'), { code: 1 });
     new Timer(() => done(err, out ?? '', ''), 1, [], false);
     return new EventEmitter();
