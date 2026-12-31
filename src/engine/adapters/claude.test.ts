@@ -1461,21 +1461,27 @@ describe('claude adapter', () => {
     expect(parseClaudeUsageJson(JSON.stringify({ result: 'Unknown command: /usage' }), dec29)).toBe('unsupported');
   });
 
-  it('reads the limits without what the user added to the CLI, with it where that says nothing, and never starts more CLIs for it', async () => {
+  it('reads the limits without the transcripts and without what the user added to the CLI, the plain way where that says nothing, and starts one CLI for each reading', async () => {
     const says = (result: string) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result });
     const usageStdout = says('Current session: 4% used\nCurrent week (all models): 49% used');
-    const runs = async (scenario: Record<string, unknown>) => {
-      const { adapter, records } = setup(scenario);
+    const runs = async (scenario: Record<string, unknown>, ids = ['one', 'one', 'one']) => {
+      const { adapter, records, home } = setup(scenario);
+      const configDir = path.join(home, '.claude');
+      fs.mkdirSync(path.join(configDir, 'projects', 'shop'), { recursive: true });
       const used = [];
-      for (let i = 0; i < 3; i++) used.push(await adapter.readLimits!(account('claude')).then((r) => (r && r !== 'unsupported' ? r.weekly?.usedPct : r)));
-      return { used, safe: records().filter((r) => r.kind === 'start').map((r) => r.args.includes('--safe-mode')) };
+      for (const id of ids) used.push(await adapter.readLimits!({ ...account('claude'), id, configDir }).then((r) => (r && r !== 'unsupported' ? r.weekly?.usedPct : r)));
+      const all = records();
+      const [safe, transcripts] = [all.filter((r) => r.kind === 'start').map((r) => r.args.includes('--safe-mode')), all.filter((r) => r.kind === 'usage').map((r) => r.transcripts)];
+      expect(transcripts).toEqual(safe.map((s) => (s ? 0 : 1)));
+      return { used, safe };
     };
     expect(await runs({ usageStdout })).toEqual({ used: [49, 49, 49], safe: [true, true, true] });
-    // A CLI that cannot do it is asked as it stands at once, and from then on.
+    // A CLI that cannot do it is asked the plain way at once, and from then on.
     expect(await runs({ usageStdout, usageUnknown: '--safe-mode' })).toEqual({ used: [49, 49, 49], safe: [true, false, false, false] });
     expect(await runs({ usageStdout, usageSafe: says('Unknown command: /usage') })).toEqual({ used: [49, 49, 49], safe: [true, false, false, false] });
-    // One that says nothing: the other way the next time, and back where that says nothing either.
-    expect(await runs({ usageStdout, usageSafe: says('Something else.') })).toEqual({ used: [null, 49, 49], safe: [true, false, false] });
+    // One that says nothing: the plain way the next time. Only when that knew more twice it stays with it, for this account alone.
+    const twice = ['one', 'one', 'one', 'one', 'one', 'other'];
+    expect(await runs({ usageStdout, usageSafe: says('Something else.') }, twice)).toEqual({ used: [null, 49, null, 49, 49, null], safe: [true, false, true, false, false, true] });
     expect(await runs({ usageStdout: says('Not signed in. Run /login.') })).toEqual({ used: [null, null, null], safe: [true, false, true] });
   });
 

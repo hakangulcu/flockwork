@@ -130,7 +130,13 @@ if (args.includes('--output-format') && args[args.indexOf('--output-format') + 1
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => (stdin += chunk));
   process.stdin.on('end', () => {
-    record({ kind: 'usage', stdin });
+    let transcripts = 0; // that it can read, as the real one does for each `/usage`
+    try {
+      transcripts = fs.readdirSync(`${process.env.CLAUDE_CONFIG_DIR ?? `${process.env.HOME}/.claude`}/projects`).length;
+    } catch {
+      // closed, or none
+    }
+    record({ kind: 'usage', stdin, transcripts });
     if (scenario.usageUnknown && args.includes(scenario.usageUnknown)) {
       process.stderr.write(`error: unknown option '${scenario.usageUnknown}'\n`);
       process.exit(1);
