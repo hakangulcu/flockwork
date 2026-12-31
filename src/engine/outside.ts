@@ -22,6 +22,7 @@ import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
 import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
 import { AgentTree } from './agents.js';
 import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus, type Used } from './adapters/types.js';
+import { every } from './clock.js';
 import type { Store } from './store.js';
 
 const FOLLOW_KEY_PREFIX = 'follow:';
@@ -349,8 +350,8 @@ export class OutsideFollower {
   private readonly changing = new Map<Id, Promise<unknown>>(); // one change of a chat between open, free and caught up at a time
   private readonly ownAlive = new Set<Id>(); // chats whose own CLI had a turn and has not ended
   private readonly ownRan = new Map<Id, number>(); // when the app's own CLI of a chat was last seen running, or ended (wall clock)
-  private followTimer: NodeJS.Timeout | null = null;
-  private lookTimer: NodeJS.Timeout | null = null;
+  private endFollowing: (() => void) | null = null;
+  private endLooks: (() => void) | null = null;
   private looking = false;
   private lastTickAt: number;
 
@@ -375,8 +376,7 @@ export class OutsideFollower {
     for (const chat of this.deps.allChats()) {
       if (this.shouldWatch(chat)) this.watch(chat, { catchUp: true });
     }
-    this.lookTimer ??= setInterval(() => void this.look(), this.lookMs);
-    this.lookTimer.unref();
+    this.endLooks ??= every(this.lookMs, () => void this.look());
   }
 
   watch(chat: Chat, opts: { cursor?: FollowCursor | null; catchUp?: boolean } = {}): void {
@@ -556,8 +556,8 @@ export class OutsideFollower {
   }
 
   shutdown(): void {
-    if (this.lookTimer) clearInterval(this.lookTimer);
-    this.lookTimer = null;
+    this.endLooks?.();
+    this.endLooks = null;
     for (const id of [...this.watched.keys()]) this.stopWatching(id);
   }
 
@@ -729,15 +729,14 @@ export class OutsideFollower {
   /* ---------- timers and file events ---------- */
 
   private ensureTimer(): void {
-    if (this.followTimer) return;
+    if (this.endFollowing) return;
     this.lastTickAt = this.deps.now();
-    this.followTimer = setInterval(() => this.onPollTick(), this.followPollMs);
-    this.followTimer.unref();
+    this.endFollowing = every(this.followPollMs, () => this.onPollTick());
   }
 
   private clearTimer(): void {
-    if (this.followTimer) clearInterval(this.followTimer);
-    this.followTimer = null;
+    this.endFollowing?.();
+    this.endFollowing = null;
   }
 
   private onPollTick(): void {

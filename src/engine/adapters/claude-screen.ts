@@ -37,6 +37,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
 import { permissionRank } from '../../shared/local.js';
 import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
+import { every } from '../clock.js';
 import { AccountQuestion } from './claude-account.js';
 import { ClaudeAgents } from './claude-agents.js';
 import { EDIT_TOOLS, epochToIso, findTranscript, type Json, num, ownPids, QUESTION_TOOL, startsInMode, toolResult, toQuestions, usedBy } from './claude-common.js';
@@ -197,7 +198,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private modeKey = false; // Shift+Tab since the CLI last said another one
   private mayPlan = false; // in plan mode the CLI may use another model, which is no choice of the user
 
-  private readonly lookTimer: NodeJS.Timeout;
+  private readonly endLooks: () => void;
   private mountTimer: NodeJS.Timeout | undefined;
   private readonly account: AccountQuestion | null = null;
   private learns: Promise<void> | null = null; // while the lines of the session it goes on from are read
@@ -220,8 +221,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     ownPids.add(this.pty.pid);
     if (!options.forkSession) this.emit({ type: 'session', sessionId: this.sessionId });
     this.after(START_MS, () => this.notStarted());
-    this.lookTimer = setInterval(() => this.look(), 500);
-    this.lookTimer.unref();
+    this.endLooks = every(500, () => this.look());
     if (!options.moved) return;
     const account = new AccountQuestion(options.moved.login, {
       size: () => this.screen.size,
@@ -1353,7 +1353,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   protected onEnd(): void {
     this.next = [];
     this.readTranscript();
-    clearInterval(this.lookTimer);
+    this.endLooks();
     this.account?.end();
     this.agents.close();
     this.tail?.close();

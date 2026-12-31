@@ -1,7 +1,7 @@
 import { fstatSync, readdirSync, statSync } from 'node:fs';
 import type { IPty } from 'node-pty';
 import { expect, it } from 'vitest';
-import { loadPty, PtyScreen } from './pty-screen.js';
+import { Drawn, loadPty, PtyScreen } from './pty-screen.js';
 
 it.runIf(process.platform === 'darwin')('leaves no pseudo-terminal open once what ran in it has ended: the Mac has only 511 of them', async () => {
   const { spawn } = loadPty();
@@ -54,4 +54,29 @@ it('a CLI that is made to draw all again keeps the size it was given last, also 
   screen.repaint();
   screen.repaint(); // a second view opened
   expect(await after()).toEqual([71, 54]);
+});
+
+it('gives back what was drawn letter by letter, also with a sign cut in two, and without its oldest part from the first whole sequence on', () => {
+  const keep = 200_000;
+  const drawn = new Drawn(keep);
+  let all = `${'x'.repeat(100_000)}😀`; // the same, kept as one string
+  drawn.push(all.slice(0, -1));
+  drawn.push(all.slice(-1));
+  let cut = false;
+  const frame = '\x1b[?2026h\x1b[38;5;174m✻\x1b[39m Thinking… 日本 😀👩‍💻 é\x1b[2K\r\n\x1b[?2026l';
+  for (let i = 0, at = 0; i < 40_000; at += 1 + (i % 23), i++) {
+    const piece = (frame + frame).slice(at % frame.length, (at % frame.length) + 1 + (i % 23)); // ends anywhere, also in a sign or a sequence
+    drawn.push(piece);
+    all += piece;
+    if (all.length > keep * 1.25) {
+      all = all.slice(-keep);
+      all = all.slice(all.indexOf('\x1b'));
+      cut = true;
+    }
+    if (i % 997 && all.length > 3_000) continue;
+    const { text } = drawn;
+    expect(drawn.whole).toBe(!cut);
+    expect(text.endsWith(all) && text.slice(0, -all.length)).toBe(cut ? '\x1bc' : '');
+  }
+  expect(cut).toBe(true);
 });
