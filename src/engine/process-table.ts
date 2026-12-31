@@ -5,7 +5,7 @@ import type { Account } from '../shared/protocol.js';
 import { isPidAlive, listProcesses, type Process } from './adapters/common.js';
 import type { Adapter } from './adapters/types.js';
 
-const READ_AGAIN_MS = 60_000; // whatever the signs say
+const READ_AGAIN_MS = 5 * 60_000; // whatever the signs say: each chat that a look can find has one, its record (Claude) or its process (agy, codex)
 const MAY_BE_CLI = /claude|agy/;
 
 export type ProcessTable = (open: ReadonlyMap<Adapter, Account[]>) => Promise<Process[]>;

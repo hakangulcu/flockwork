@@ -155,6 +155,11 @@ async function run(text) {
 const orderIn = ordersOf(scenario);
 const cliDir = () => path.join(scenario.useEnvHome || !scenario.home ? process.env.HOME : scenario.home, '.gemini/antigravity-cli');
 let held = null;
+if (scenario.orders) {
+  // The real one makes a log file when it starts.
+  fs.mkdirSync(path.join(cliDir(), 'log'), { recursive: true });
+  fs.writeFileSync(path.join(cliDir(), 'log', `cli-${Date.now()}_${process.pid}.log`), '');
+}
 // The real one holds this file open while it has the conversation.
 function holds() {
   if (!scenario.orders || held === session) return;

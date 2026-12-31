@@ -29,6 +29,8 @@ if ($tty) {
   $t->setcc(POSIX::VMIN(), 1);
   $t->setattr(0, POSIX::TCSANOW());
 }
+# agy makes a log file when it starts: the app takes it for the sign of a new one.
+if ($name eq 'agy' && -d (my $cli = "$ENV{HOME}/.gemini/antigravity-cli")) { mkdir "$cli/log"; open(my $log, '>', "$cli/log/cli-" . time . "_$$.log") }
 frame('H', join "\0", $name, $$, getppid(), $tty, POSIX::getcwd(), (map { $ENV{$_} // '' } qw(HOME CLAUDE_CONFIG_DIR LOAD_CHAT)), @ARGV);
 # As the real ones look in the list of processes. ps shows as many words as there were: perl and this file are two of them.
 $0 = join "\0", $name, @ARGV, '';

@@ -1824,10 +1824,10 @@ describe('gemini adapter', () => {
     }
   });
 
-  it('starts lsof at a look only when a session changed or something runs that could hold one', async () => {
+  it('starts lsof and pgrep at a look only when a session changed or something started that could hold one', async () => {
     const [home, bin] = [tempDir(), tempDir()];
     const cli = path.join(home, '.gemini/antigravity-cli');
-    for (const d of ['presence', 'brain']) fs.mkdirSync(path.join(cli, d), { recursive: true });
+    for (const d of ['presence', 'brain', 'log']) fs.mkdirSync(path.join(cli, d), { recursive: true });
     const lock = (id: string) => path.join(cli, 'presence', `${id}.lock`);
     for (const id of ['one', 'two']) fs.writeFileSync(lock(id), '');
     // Both programs count their runs and say what stands in their file; pgrep the processes there whose name has the pattern
@@ -1839,6 +1839,7 @@ describe('gemini adapter', () => {
       fs.writeFileSync(file, `#!/bin/sh\necho >> '${file}.runs'\nexec < '${file}.says'\n${says[name]}\n`, { mode: 0o755 });
       return file;
     }) as [string, string];
+    const pgreps = () => fs.readFileSync(`${pgrepCommand}.runs`, 'utf8').length;
     const lsofs = () => (fs.existsSync(`${lsofCommand}.runs`) ? fs.readFileSync(`${lsofCommand}.runs`, 'utf8').length : 0);
     const acc = account('gemini');
     const opts = { lsofCommand, pgrepCommand, ownPids: new Set<number>() };
@@ -1860,10 +1861,11 @@ describe('gemini adapter', () => {
     try {
       expect(await looks(60)).toEqual([]);
       expect(lsofs()).toBe(1);
+      expect(pgreps()).toBeLessThan(10); // of 30 looks
 
       // A program with another name that could hold one, and does so without a change of any file.
       runs('Language_server_macos_arm');
-      await looks(2);
+      await looks(10);
       expect(signs).not.toContain(String(child.pid)); // it is no agy: nothing for the finder
       holds('one');
       expect(await looks(16)).toEqual(['one']);
@@ -1874,6 +1876,7 @@ describe('gemini adapter', () => {
       await looks(60);
       const before = lsofs();
       runs('agy');
+      fs.writeFileSync(path.join(cli, 'log/cli-1.log'), '');
       holds('two');
       expect(await looks(2)).toEqual(['two']);
       expect(signs).toContain(String(child.pid));
@@ -1887,6 +1890,22 @@ describe('gemini adapter', () => {
       runs('agy-of-a-very-long-name');
       expect(await geminiOpenSigns([acc], home, '/bin/agy-of-a-very-long-name', opts)).toContain(String(child.pid));
       expect(await geminiOpenSigns([acc], home, '/bin/sleep', { ownPids: new Set() })).toContain(String(child.pid));
+
+      // Its end needs no pgrep.
+      await looks(8);
+      const asked = pgreps();
+      child.kill('SIGKILL');
+      await new Promise((resolve) => child.once('exit', resolve));
+      await looks(2);
+      expect(signs).not.toContain(String(child.pid));
+      expect(pgreps() - asked).toBeLessThan(2);
+
+      // An agy that keeps no logs, or a pgrep that failed: every look asks.
+      fs.rmSync(path.join(cli, 'log'), { recursive: true });
+      const all = pgreps();
+      await looks(20);
+      expect(pgreps()).toBe(all + 10);
+      expect(await geminiOpenSigns([acc], home, null, { ...opts, pgrepCommand: '/nonexistent/pgrep' })).toBeNull();
     } finally {
       vi.useRealTimers();
       child.kill('SIGKILL');

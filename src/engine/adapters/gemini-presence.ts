@@ -40,12 +40,14 @@ export interface GeminiPresenceOptions {
 const known = new Map<string, { sign: string; pid: number | null; at: number; starts: number }>();
 // The processes that may hold a session, as pgrep found them last (geminiOpenSigns), and how many were new among them until
 // now, without the app's.
-const holders = { pids: [] as number[], starts: 0, at: 0 };
+const holders = { found: [] as { pid: number; name: string }[], starts: 0, at: 0 };
+// How the folders stood when pgrep ran last, when that was, and how many looks run it still.
+const asking = { sign: '', at: 0, again: 0 };
 
 const within = (at: number, ms: number): boolean => Math.abs(Date.now() - at) <= ms; // also when the clock was set back
 
 // Does none of them run outside the app now?
-const noneRuns = (own: ReadonlySet<number>): boolean => within(holders.at, LIST_IS_NEW_MS) && !holders.pids.some((pid) => !own.has(pid) && isPidAlive(pid));
+const noneRuns = (own: ReadonlySet<number>): boolean => within(holders.at, LIST_IS_NEW_MS) && !holders.found.some(({ pid }) => !own.has(pid) && isPidAlive(pid));
 
 async function signOf(files: string[]): Promise<string> {
   const stats = await Promise.all(files.map((f) => fs.promises.stat(f).catch(() => null)));
@@ -241,18 +243,35 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
 const OTHER_HOLDERS = 'antigravity|gemini|language_server';
 const PRINTED = 15; // pgrep prints so much of a name
 
+const PGREP_MS = 10_000; // pgrep runs again after this, whatever the folders say
+const SURE_LOOKS = 3; // it runs at the look that finds a folder changed, and at the two after that
+
+// agy makes a new file in this folder when it starts.
+const logDir = (account: Pick<Account, 'configDir'>, realHome: string): string => path.join(geminiCliDir(account, realHome), 'log');
+
 // The processes with the name of agy, or of the file that it is a link to, and the folders where a conversation that is
-// opened for the first time leaves a file. pgrep takes a twentieth of what a ps of all processes takes.
+// opened for the first time leaves a file. pgrep takes a twentieth of what a ps of all processes takes, and still more than
+// the rest of a look: it runs when the folders say that an agy started. An account whose agy keeps no logs says nothing.
 export async function geminiOpenSigns(accounts: readonly Account[], realHome: string, cli: string | null, opts: GeminiPresenceOptions = {}): Promise<string[] | null> {
   const own = opts.ownPids ?? ownGeminiPids;
   // Some versions of macOS know the first 16 characters of a name, others all of it.
   const names = [...new Set(['agy', ...(cli ? [path.basename(realPath(cli))] : [])].flatMap((n) => [n, n.slice(0, 16)]))];
   const pattern = `^(${names.map((n) => n.replace(/[^\w-]/g, '\\$&')).join('|')})$|${OTHER_HOLDERS}`;
-  const [found, folders] = await Promise.all([processesLike(pattern, opts.pgrepCommand), signOf(accounts.map((a) => geminiPresenceDir(a, realHome)))]);
-  if (!found) return null;
-  const outside = found.filter((p) => !own.has(p.pid));
-  Object.assign(holders, { pids: outside.map((p) => p.pid), starts: holders.starts + outside.filter((p) => !holders.pids.includes(p.pid)).length, at: Date.now() });
-  return [...outside.filter((p) => names.some((n) => n.slice(0, PRINTED) === p.name.slice(0, PRINTED))).map((p) => String(p.pid)), `presence ${folders}`];
+  const [logs, folders] = await Promise.all([Promise.all(accounts.map((a) => signOf([logDir(a, realHome)]))), signOf(accounts.map((a) => geminiPresenceDir(a, realHome)))]);
+  const sign = [pattern, ...accounts.map((a) => geminiCliDir(a, realHome)), ...logs, folders].join(' ');
+  if (sign !== asking.sign) asking.again = SURE_LOOKS;
+  if (asking.again || !within(asking.at, PGREP_MS) || accounts.some((a, i) => logs[i] === '-' && fs.existsSync(geminiCliDir(a, realHome)))) {
+    Object.assign(asking, { sign, at: Date.now(), again: Math.max(0, asking.again - 1) });
+    const found = await processesLike(pattern, opts.pgrepCommand);
+    if (!found) {
+      asking.sign = '';
+      return null;
+    }
+    holders.starts += found.filter((p) => !own.has(p.pid) && !holders.found.some((h) => h.pid === p.pid)).length;
+    holders.found = found;
+  }
+  holders.at = Date.now();
+  return [...holders.found.filter((p) => !own.has(p.pid) && isPidAlive(p.pid) && names.some((n) => n.slice(0, PRINTED) === p.name.slice(0, PRINTED))).map((p) => String(p.pid)), `presence ${folders}`];
 }
 
 // When the process began that holds this conversation open (ms). Null: not known.
