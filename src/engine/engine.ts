@@ -2748,16 +2748,24 @@ export class Engine {
     return true;
   }
 
+  // What a snapshot has of these, for who needs no more: the messages of a whole one are read from the disk.
+  places(): Pick<AppState, 'accounts' | 'projects' | 'tasks' | 'chats' | 'ownScreen'> {
+    return {
+      accounts: [...this.accounts.values()],
+      projects: [...this.projects.values()],
+      tasks: [...this.tasks.values()].filter((t) => !this.both.hides(t.id)),
+      chats: [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
+      ownScreen: this.ownScreen,
+    };
+  }
+
   snapshot(): AppState {
     const messages = this.store.newestMessages();
     return {
       protocolVersion: PROTOCOL_VERSION,
-      accounts: [...this.accounts.values()],
+      ...this.places(),
       removedAccounts: [...this.removedAccounts.values()],
       limits: this.allLimits(),
-      projects: [...this.projects.values()],
-      tasks: [...this.tasks.values()].filter((t) => !this.both.hides(t.id)),
-      chats: [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
       // A found one whose project the user removed only names old messages: the window lists the others as closed.
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
       messages,
@@ -2765,7 +2773,6 @@ export class Engine {
       pairs: this.links.list(),
       rules: [...this.rules.values()].filter((r) => r.scope.level !== 'task' || !this.both.hides(r.scope.taskId)),
       accountsFile: this.accountsFile,
-      ownScreen: this.ownScreen,
       grokOn: this.grok.on,
       codexOn: this.codex.on,
       loopBrake: this.loopBrake,

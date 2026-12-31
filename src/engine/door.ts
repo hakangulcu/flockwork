@@ -14,7 +14,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { appError, oneLine } from '../shared/clean.js';
 import { BRANCH_MAX, BRANCHES_MAX, LINE_MAX, MESSAGE_MAX, NOT_UNDERSTOOD, ORCH_VERSION, OTHER_VERSION, START_MAX, WATCHING, doorDir, doorPath, lineReader, pathFits, placesPath, type FromCompanion, type FromDoor, type OrchStart, type OrchUnheard, type ToDoor } from '../shared/orch.js';
-import type { Account, AppState, Chat, ChatNews, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
+import type { Account, Chat, ChatNews, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
 import { startsOnScreen } from '../shared/screen.js';
 import { cutTo } from '../shared/text.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
@@ -119,7 +119,7 @@ async function placeOf(engine: Engine, cwd: string, home: string): Promise<{ pro
   const dir = realPath(cwd);
   const git = await gitPlace(dir, realPath(home));
   if (!git) throw new Error((await repoProblem(dir)) ?? `${dir} cannot be a project. Go to the folder of one repository.`);
-  const { projects, tasks } = engine.snapshot();
+  const { projects, tasks } = engine.places();
   if (git.worktreePath !== git.repoPath) {
     const task = tasks.find((t) => t.worktreePath && realPath(t.worktreePath) === git.worktreePath);
     const project = task && projects.find((p) => p.id === task.projectId);
@@ -151,7 +151,7 @@ const CLI = { claude: 'claude', gemini: 'agy', local: null, grok: null, codex: n
 
 // The text of the file at placesPath.
 function placesText(engine: Engine, home: string): string {
-  const { projects, tasks, accounts } = engine.snapshot();
+  const { projects, tasks, accounts } = engine.places();
   const own = projects.filter((p) => !p.found);
   const folders = [...own.map((p) => p.repoPath), ...tasks.flatMap((t) => (t.worktreePath && own.some((p) => p.id === t.projectId) ? [t.worktreePath] : []))];
   return [
@@ -210,7 +210,7 @@ function nameFor(chats: Chat[], message: string | null): string {
 }
 
 // What the chat would run as. Throws why there can be none.
-function planChat(engine: Engine, state: AppState, start: OrchStart, { project, taskId }: { project: Project; taskId: Id | null }, home: string) {
+function planChat(engine: Engine, state: ReturnType<Engine['places']>, start: OrchStart, { project, taskId }: { project: Project; taskId: Id | null }, home: string) {
   const { accounts, tasks, ownScreen } = state;
   const { account, note } = accountFor(accounts, start, home);
   const cwd = tasks.find((t) => t.id === taskId)?.worktreePath ?? project.repoPath;
@@ -226,7 +226,7 @@ function planChat(engine: Engine, state: AppState, start: OrchStart, { project, 
 
 // Without git and without a process: only from what the app holds.
 function couldOpen(engine: Engine, start: OrchStart, home: string): boolean {
-  const state = engine.snapshot();
+  const state = engine.places();
   const dir = realPath(start.cwd);
   const own = state.projects.filter((p) => !p.found);
   const task = state.tasks.find((t) => t.worktreePath && inside(dir, realPath(t.worktreePath)) && own.some((p) => p.id === t.projectId));
@@ -242,7 +242,7 @@ function couldOpen(engine: Engine, start: OrchStart, home: string): boolean {
 
 async function openChat(engine: Engine, start: OrchStart, place: { project: Project; taskId: Id | null }, home: string): Promise<{ chat: Chat; text: string }> {
   const { project, taskId } = place;
-  const state = engine.snapshot();
+  const state = engine.places();
   const { account, note, cwd, model, effort } = planChat(engine, state, start, place, home);
   const chat = (await engine.handleCommand({
     id: '',
