@@ -349,7 +349,6 @@ class World {
       },
     };
     if (gemini) {
-      files.write(path.join(at, '.gemini/antigravity-cli/log', `cli-${pid}.log`), '');
       files.write(lock, '');
       Object.assign(p, { cwd, files: [lock] });
     }

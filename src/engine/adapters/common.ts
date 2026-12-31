@@ -446,10 +446,19 @@ export function listProcesses(): Promise<Process[]> {
 }
 
 // The processes whose executable has a name that is this pattern. Null: pgrep failed. It ends with 1 when there is none.
-export function pidsNamed(pattern: string, pgrep = '/usr/bin/pgrep'): Promise<number[] | null> {
+export async function pidsNamed(pattern: string): Promise<number[] | null> {
+  return (await pgrep(['-x', pattern]))?.map(Number) ?? null;
+}
+
+// Those whose name has this pattern in it, in any case, with the beginning of the name. Null as above.
+export async function processesLike(pattern: string, command?: string): Promise<{ pid: number; name: string }[] | null> {
+  return (await pgrep(['-l', '-i', pattern], command))?.map((line) => ({ pid: parseInt(line, 10), name: line.slice(line.indexOf(' ') + 1) })) ?? null;
+}
+
+function pgrep(args: string[], command = '/usr/bin/pgrep'): Promise<string[] | null> {
   return new Promise((resolve) => {
     try {
-      execFile(pgrep, ['-a', '-x', pattern], { timeout: 10_000 }, (err, stdout) => resolve(err && err.code !== 1 ? null : String(stdout).split('\n').filter(Boolean).map(Number)));
+      execFile(command, ['-a', ...args], { timeout: 10_000 }, (err, stdout) => resolve(err && err.code !== 1 ? null : String(stdout).split('\n').filter(Boolean)));
     } catch {
       resolve(null);
     }

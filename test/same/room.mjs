@@ -287,7 +287,12 @@ function ps(args) {
   return [...processes.all.values()].filter((p) => !only || only.includes(p.pid)).map((p) => `${line(p)}\n`).join('');
 }
 
-const pgrep = (names) => [...processes.all.values()].filter((p) => new RegExp(`^(?:${names})$`).test(path.basename(p.command.split(' ')[0]))).map((p) => `${p.pid}\n`).join('');
+function pgrep(args) {
+  const [names, whole] = [args.at(-1), args.includes('-x')];
+  const fits = new RegExp(whole ? `^(?:${names})$` : names, args.includes('-i') ? 'i' : '');
+  const nameOf = (p) => path.basename(p.command.split(' ')[0]);
+  return [...processes.all.values()].filter((p) => fits.test(nameOf(p))).map((p) => `${p.pid}${args.includes('-l') ? ` ${nameOf(p)}` : ''}\n`).join('');
+}
 
 // Which files a process holds open (its `files` and `cwd`), asked by process or by file.
 function lsof(args) {
@@ -458,7 +463,7 @@ function roomPrograms() {
   };
   childProcess.execFile = (command, args, options, done = options) => {
     const name = path.basename(command);
-    const out = name === 'ps' ? ps(args) : name === 'lsof' ? lsof(args) : name === 'pgrep' ? pgrep(args.at(-1)) : null;
+    const out = name === 'ps' ? ps(args) : name === 'lsof' ? lsof(args) : name === 'pgrep' ? pgrep(args) : null;
     const err = out === null ? Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' }) : out ? null : Object.assign(new Error('none'), { code: 1 });
     new Timer(() => done(err, out ?? '', ''), 1, [], false);
     return new EventEmitter();
