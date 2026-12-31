@@ -5,9 +5,9 @@ For people who change the code or show the app. Chats do developer work in inven
 There are two shows. **The shop** is the one that starts by itself: thirteen chats in an online shop, its pages and its help pages. **The flock** (`--show flock`) is the app at full work: twenty-one chats in four invented apps, and more than fifty subagents at once in one of them.
 
 ```bash
-npm run show-run -- --fake --dir ~/orchestrator-show-1                                 # the rehearsal: no account, no quota, about 3 minutes
-npm run show-run -- --accounts ~/real-test-accounts.json --dir ~/orchestrator-show-2   # with your accounts
-npm run show-run -- --show flock --fake --dir ~/orchestrator-show-3                    # the flock, the same two ways
+npm run show-run -- --fake --dir ~/flockwork-show-1                                 # the rehearsal: no account, no quota, about 3 minutes
+npm run show-run -- --accounts ~/real-test-accounts.json --dir ~/flockwork-show-2   # with your accounts
+npm run show-run -- --show flock --fake --dir ~/flockwork-show-3                    # the flock, the same two ways
 ```
 
 The accounts file is the one of the real test. For the chat on a local model, Ollama must run and have the model (`--local`, `qwen3.5:4b` by itself). The script starts no Ollama and gets no model: it says which command helps.

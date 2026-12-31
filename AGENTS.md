@@ -1,6 +1,16 @@
 # For people and agents who change this code
 
-Flockwork is a Mac app (Electron, TypeScript, run from source). It shows all Claude Code and Gemini chats of a Mac on one live map, and you answer them there. What it does for its users stands in [README.md](README.md) and [docs/](docs/interface.md). It was called Orchestrator before: folders, variables, the bundle id, the MCP server and marks in the user's files keep that name, because the user's data and permissions hang on them. Never rename those.
+Flockwork is a Mac app (Electron, TypeScript, run from source). It shows all Claude Code and Gemini chats of a Mac on one live map, and you answer them there. What it does for its users stands in [README.md](README.md) and [docs/](docs/interface.md). It was called Orchestrator before.
+
+That name stays where the user's data, his permissions or another program hang on it. Never rename these:
+
+- **Folders and files of the app**: `~/Library/Application Support/Orchestrator` with `orchestrator.db`, its copies `orchestrator-before-update-*` and `logs/orchestrator*.log`; `~/.orchestrator`; `/Library/Application Support/Orchestrator/policy.json`.
+- **Variables**: every `ORCHESTRATOR_*`.
+- **For macOS and Electron**: the bundle id and the `name` in `scripts/mac-app.mjs`, the window's address `app://orchestrator`, `Orchestrator.app`, which `src/main/old-app.ts` looks for, and the channels of an app from before the change, which `src/main/preload.cts` still answers.
+- **For the CLIs**: the MCP server and `agy` plugin `orchestrator` with its tools `mcp__orchestrator__*`, the `clientInfo` name, the Codex profiles `orchestrator-read` and `orchestrator-write`.
+- **What it writes into the user's files, account folders and repositories**: `.orchestrator-managed.json`, `.orchestrator-local`, `orchestrator-copies.json`, names with `orchestrator-aside-` or `.orchestrator-`, the marks `orchestrator:other-chats`, the lines in his shell's start file and in an account's `.zshenv`, the first line of an earlier `orch` command.
+
+Tests, demo data and docs show these as they are. "Orchestrator" is also the name of a Gemini model (`gemini-pro-orchestrator`, "Orchestrator (Neon)"): that is not this app. Everywhere else the app is Flockwork.
 
 ## Send a change
 
