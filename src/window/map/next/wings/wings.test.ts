@@ -4751,3 +4751,20 @@ it('jobs outside the window are counted beside the chats there, and none stands 
   rest(m);
   expect(counted()).toBe(0);
 });
+
+// A card counts as seen by its place in the window, not by the one on the map: on that, half of them have places below zero.
+it('lets new words fade in on every card in the window, and on none outside it', () => {
+  const m = Object.assign(crowded(crowd(25, {}), 1440, 900), { alive: true, dt: 1 / 60 });
+  drawn(m);
+  for (const c of m.chats) c.words = 'what it said before';
+  drawnAs(m);
+  const seen = { fades: 0, stands: 0, below: 0 };
+  for (const c of m.chats.filter((o) => o.words !== 'what it said before' && o.vis * o.inside > 0.5)) {
+    const [x0, y0, x1, y1] = closed(m, c);
+    const isIn = x0 * m.k + m.tx < m.VW && x1 * m.k + m.tx > 0 && y0 * m.k + m.ty < m.VH && y1 * m.k + m.ty > 0;
+    expect([c.id, c.fresh < 1]).toEqual([c.id, isIn]);
+    seen[isIn ? 'fades' : 'stands']++;
+    if (isIn && (x1 <= 0 || y1 <= 0)) seen.below++;
+  }
+  expect([seen.fades > 0, seen.stands > 0, seen.below > 0], JSON.stringify(seen)).toEqual([true, true, true]);
+});
