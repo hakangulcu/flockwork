@@ -231,7 +231,7 @@ import { Gh, Pulls, firstWords, isSeen, pullPage, wordsProblem, type GhOptions, 
 import { wordsKey } from '../shared/pull-words.js';
 import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
-import { lookedOf, lookersOf, type LookSource } from './lookers.js';
+import { lookedOf, lookersOf, stillRuns, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
 import { AgentJobs } from './jobs.js';
 import { Watching } from './watching.js';
@@ -1247,7 +1247,8 @@ export class Engine {
         adapterOf: (a) => this.adapters[a.provider],
         foundChats: () => [...this.chats.values()].filter((c) => c.found),
         leftChats: () => this.leftChats(),
-        holds: (_, sessionId) => this.sessionTaken(sessionId),
+        holds: (sessionId) => this.sessionTaken(sessionId),
+        held: () => new Set(this.takenSessions()),
         goneWorktree: (cwd) => this.goneWorktree(cwd),
         removedProjectAt: (folder) => this.removedProjectAt(folder),
         show: async (session, chat, place) => (typeof place !== 'string' && this.called.ignored(session.sessionId) ? null : this.showFound(session, chat, place)),
@@ -2747,16 +2748,24 @@ export class Engine {
     return true;
   }
 
+  // What a snapshot has of these, for who needs no more: the messages of a whole one are read from the disk.
+  places(): Pick<AppState, 'accounts' | 'projects' | 'tasks' | 'chats' | 'ownScreen'> {
+    return {
+      accounts: [...this.accounts.values()],
+      projects: [...this.projects.values()],
+      tasks: [...this.tasks.values()].filter((t) => !this.both.hides(t.id)),
+      chats: [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
+      ownScreen: this.ownScreen,
+    };
+  }
+
   snapshot(): AppState {
     const messages = this.store.newestMessages();
     return {
       protocolVersion: PROTOCOL_VERSION,
-      accounts: [...this.accounts.values()],
+      ...this.places(),
       removedAccounts: [...this.removedAccounts.values()],
       limits: this.allLimits(),
-      projects: [...this.projects.values()],
-      tasks: [...this.tasks.values()].filter((t) => !this.both.hides(t.id)),
-      chats: [...this.chats.values()].filter((c) => !this.both.hides(c.id)),
       // A found one whose project the user removed only names old messages: the window lists the others as closed.
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
       messages,
@@ -2764,7 +2773,6 @@ export class Engine {
       pairs: this.links.list(),
       rules: [...this.rules.values()].filter((r) => r.scope.level !== 'task' || !this.both.hides(r.scope.taskId)),
       accountsFile: this.accountsFile,
-      ownScreen: this.ownScreen,
       grokOn: this.grok.on,
       codexOn: this.codex.on,
       loopBrake: this.loopBrake,
@@ -3805,7 +3813,8 @@ export class Engine {
           const what = `handling a ${event.type} event of ${this.who(chat.id, chat)}`;
           if (ends || event.type === 'account_limit' || this.held.waits(chat.id)) return this.held.do(chat.id, what, handle, () => ends && this.outside.ownTurnOver(chat));
           try {
-            this.store.atomic(handle);
+            if (event.type === 'alive' && !chat.quietSince) handle(); // each second of its work, and nothing to write
+            else this.store.atomic(handle);
           } catch (err) {
             this.log(`${what} failed: ${appError(err)}`);
           }
@@ -4997,7 +5006,8 @@ export class Engine {
       this.tellQuiet(chat, r);
     }
     this.sleep.look();
-    this.lookSoon(); // also what no event told
+    // Also what no event told. While nobody runs, and nobody is said to be at the work of a task, there is nobody to find.
+    if ([...this.toldLookers.keys()].some((id) => this.tasks.has(id)) || [...this.runtimes].some(([id, r]) => this.chats.has(id) && stillRuns(this.chats.get(id)!, r))) this.lookSoon();
   }
 
   private tellQuiet(chat: Chat, r: Runtime): void {
@@ -8764,12 +8774,19 @@ export class Engine {
     return { chat: above, from: chat.tasks?.findLast((t) => t.id === task.id)?.from ?? chat.createdAt };
   }
 
+  // As it is now: for who asks at once, also about many tasks.
   private lookSource(): LookSource {
-    const known = (id: Id) => this.chats.get(id) ?? this.removed.get(id);
+    const chats = new Map<Id, Chat[]>(); // by task
+    const leds: [Id, ReadonlySet<Id>][] = [];
+    for (const c of [...this.chats.values(), ...this.removed.values()]) {
+      if (c.taskId && !chats.get(c.taskId)?.push(c)) chats.set(c.taskId, [c]);
+      const led = this.runtimes.get(c.id)?.led;
+      if (led) leds.push([c.id, led]);
+    }
     return {
-      chat: known,
-      chats: () => [...this.chats.values(), ...this.removed.values()],
-      led: (id) => this.runtimes.get(id)?.led,
+      chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+      chats: (taskId) => chats.get(taskId) ?? [],
+      leds,
       firstRest: (c, t) => {
         const key = `${t.id} ${c.id}`;
         const at = this.firstRests.get(key) ?? firstRest(this.store, c, t, (id) => this.tasks.get(id));
@@ -9499,11 +9516,18 @@ export class Engine {
   // Does a chat of the app hold this session, or one that the user took out of it? On whatever account: a chat that moves takes
   // a copy with the same id along, and a copy of an outside chat stands for that.
   private sessionTaken(sessionId: string): boolean {
-    const left = new Set(this.leftChats());
-    return [...this.chats.values(), ...this.removed.values()].some((c) => {
-      if ((c.found && !this.removed.has(c.id)) || left.has(c)) return false;
-      return c.sessionId === sessionId || c.importedFrom?.sessionId === sessionId || (!c.sessionId && !c.removedAt && this.store.handoff(c.id)?.fork?.sourceSessionId === sessionId);
-    });
+    for (const its of this.takenSessions()) if (its === sessionId) return true;
+    return false;
+  }
+  private *takenSessions(): Generator<string | null> {
+    for (const chats of [this.chats, this.removed]) {
+      for (const c of chats.values()) {
+        if (c.found && (!this.removed.has(c.id) || this.hasLeft(c))) continue;
+        const source = c.sessionId || c.removedAt ? undefined : this.store.handoff(c.id)?.fork?.sourceSessionId;
+        yield c.sessionId; // null too: a found chat that has none does not stay beside one of the app that has none yet
+        for (const id of [c.importedFrom?.sessionId, source]) if (id) yield id;
+      }
+    }
   }
 
   // For a folder that is gone and was in a task's worktree (<worktrees>/<project>/<name of its branch>): the repository of the
@@ -9524,7 +9548,11 @@ export class Engine {
   }
 
   private leftChats(): Chat[] {
-    return [...this.removed.values()].filter((c) => c.found && c.leftAt && !c.removedAt && !this.removedProjects.has(c.projectId));
+    return [...this.removed.values()].filter((c) => this.hasLeft(c));
+  }
+  // Of one that is off the map.
+  private hasLeft(c: Chat): boolean {
+    return !!c.found && !!c.leftAt && !c.removedAt && !this.removedProjects.has(c.projectId);
   }
 
   /* ---------- chats that are open outside the app, shown by themselves (finder.ts) ---------- */

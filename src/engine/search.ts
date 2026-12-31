@@ -13,7 +13,8 @@ const PIECE = 8_000; // characters. Longer ones make a smaller index and more to
 const STEP_MS = 5; // of work without a stop; one more line or piece can come on top
 const JOIN_PAGES = 48; // of the index, joined in one step
 const PAUSE_MS = 15; // between two steps
-const IDLE_MS = 3_000; // between two looks for new lines. A search looks first, so nothing waits for this
+const FIRST_MS = 3_000; // after the start, when there may be much to do
+const IDLE_MS = 15_000; // between two looks for new lines. A search looks first, so nothing waits for this
 const READ_MS = 50; // of a search, for what the pieces say; longer while nothing is found
 const SLICE_MS = 10; // of that without a stop
 
@@ -66,7 +67,7 @@ export class ChatSearcher {
   // after: what is to be done first. A search does not wait for it.
   start(after: Promise<unknown> = Promise.resolve()): void {
     this.compare();
-    void after.then(() => this.timer ?? this.next(IDLE_MS));
+    void after.then(() => this.timer ?? this.next(FIRST_MS));
   }
 
   shutdown(): void {
@@ -155,7 +156,7 @@ export class ChatSearcher {
   private failed(err: unknown): void {
     if (this.stopped) return;
     const why = appError(err);
-    if (why !== this.failure) this.deps.log(`the search in all chats failed: ${why}`); // it tries again every few seconds
+    if (why !== this.failure) this.deps.log(`the search in all chats failed: ${why}`); // it tries again at each look
     this.failure = why;
     try {
       const corrupt = (Number((err as { errcode?: number }).errcode) & 0xff) === 11;

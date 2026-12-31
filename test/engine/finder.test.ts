@@ -1671,9 +1671,20 @@ it('does not find the session of a chat of the app that is a copy of it, nor aft
   await looks();
   await newLooks();
   expect(chats().map((c) => c.name).sort()).toEqual(['Fix the login', 'Write the docs']);
+  // A found chat of such a session leaves the map, and one question is enough for all of them.
+  const { deps } = (h.engine as unknown as { finder: { deps: FinderDeps } }).finder;
+  const leaves = async () => {
+    const [held, left] = [vi.fn(deps.held), vi.fn()];
+    const found = ['s-1', 's-2', 's-3'].map((sessionId) => ({ ...chats()[0]!, sessionId, closedAt: null }));
+    await new ChatFinder({ ...deps, on: () => false, foundChats: () => found, held, leave: left }).look();
+    expect(held).toHaveBeenCalledTimes(1);
+    return left.mock.calls.flatMap(([gone]) => (gone as typeof found).map((c) => c.sessionId));
+  };
+  expect(await leaves()).toEqual(['s-1', 's-2']);
   for (const c of chats()) await h.cmd({ type: 'remove_chat', chatId: c.id });
   await looks();
   expect(chats()).toEqual([]);
+  expect(['s-1', 's-2', 's-3'].map((id) => deps.held().has(id))).toEqual([true, true, false]);
 });
 
 it('takes a session that two accounts have a file of for the account whose file its terminal writes', async () => {

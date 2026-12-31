@@ -7,8 +7,8 @@ import type { Runtime } from './engine.js';
 
 export interface AskSource {
   chat(id: Id): Chat | undefined; // also one that was removed
-  chats(): Iterable<Chat>; // with those
-  led?(id: Id): ReadonlySet<Id> | undefined; // the chats that a chat led until it was removed, or handed them over
+  chats(taskId: Id): Iterable<Chat>; // with those: all of this task, others too
+  leds?: readonly (readonly [Id, ReadonlySet<Id>])[]; // who led which chats until they were removed, or handed over
   firstRest(coder: Chat, task: Task): IsoTime | null; // when it first came to rest in this task
   answered(id: Id, since: IsoTime): Id[]; // whom a chat answered, the last one at the end
 }
@@ -26,15 +26,14 @@ export interface Asking {
   counts(m: Message): boolean;
 }
 export function askingOf(task: Task, src: AskSource): Asking | null {
-  const all = [...src.chats()];
-  const own = all.filter((c) => c.taskId === task.id);
+  const own = [...src.chats(task.id)].filter((c) => c.taskId === task.id);
   const coders = own.filter((c) => c.id === task.coderChatId || c.isCoder); // one before this one too
   const since = coders.flatMap((c) => src.firstRest(c, task) ?? []).sort()[0];
   if (!since) return null;
   // Who is in another task asks, and is asked, for that one; but not who has the newest answer of the coder.
   const elsewhere = (id: Id) => ![undefined, null, task.id].includes(src.chat(id)?.taskId);
   const writes = new Set(coders.map((c) => c.id));
-  const above = [...coders.map((c) => c.parentId ?? ''), ...all.filter((c) => coders.some((x) => src.led?.(c.id)?.has(x.id))).map((c) => c.id)];
+  const above = [...coders.map((c) => c.parentId ?? ''), ...(src.leds ?? []).flatMap(([id, led]) => (coders.some((c) => led.has(c.id)) ? [id] : []))];
   const readers = coders.flatMap((c) => src.answered(c.id, since).filter((id, i, to) => i === to.length - 1 || !elsewhere(id)));
   const leads = new Set([...above, ...readers, ...own.map((c) => c.id)].filter((id) => src.chat(id) && !src.chat(id)!.found && !writes.has(id)));
   return { since, leads: [...leads], counts: (m) => m.kind === 'ask' && m.at >= since && leads.has(m.from) && !writes.has(m.to) && !elsewhere(m.to) };
@@ -44,7 +43,8 @@ export function askingOf(task: Task, src: AskSource): Asking | null {
 const RUNS: Chat['state'][] = ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'];
 const free = (c: Chat) => !c.found && !c.openElsewhere;
 const next = (r: Runtime | undefined) => r?.queue.filter((d) => r.starting || !d.restored) ?? []; // it starts a turn with these
-const runs = (c: Chat, r: Runtime | undefined): boolean =>
+// Nobody else can be at the work of a task.
+export const stillRuns = (c: Chat, r: Runtime | undefined): boolean =>
   free(c) && (RUNS.includes(c.state) || (['idle', 'finished_unread'].includes(c.state) && ((r?.agents.working ?? 0) > 0 || (!c.screenWaits && next(r).length > 0))));
 
 const gist = (m: Message): string => (m.summary || m.text).replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -54,7 +54,7 @@ export function lookersOf(task: Task, src: LookSource): MergeLook[] {
   // One that Stop can end.
   const live = (id: Id) => {
     const [chat, r] = [src.chat(id), src.runtime(id)];
-    return chat && !chat.removedAt && r && runs(chat, r) ? { chat, r } : null;
+    return chat && !chat.removedAt && r && stillRuns(chat, r) ? { chat, r } : null;
   };
   const asking = askingOf(task, src);
   const waits = new Map<Id, MergeLook>();
@@ -85,7 +85,7 @@ export function lookersOf(task: Task, src: LookSource): MergeLook[] {
     // Also between the end of the last one and what its CLI does with that.
     else if (since.some((a) => a.state === 'working') || (since.length && !r.inTurn && r.over && !r.agents.working)) waits.set(id, { chatId: id, is: 'agents', at: since[0]!.startedAt, text: '' });
   }
-  for (const { id, taskId } of src.chats()) {
+  for (const { id, taskId } of src.chats(task.id)) {
     const c = taskId === task.id && id !== task.coderChatId && !waits.has(id) ? live(id) : null;
     if (c && (c.r.inTurn || c.r.starting || c.r.aside || c.r.agents.working > 0 || next(c.r).length > 0) && !waitsOnly(c.r)) waits.set(id, works(c.chat));
   }
