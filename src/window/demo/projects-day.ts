@@ -14,7 +14,7 @@ const OLD = ['Tidy the release script', 'Eski kayıtları temizle', 'Yazdırma g
 const SAID = ['All 14 have the new names, in the code and in the docs.', 'The cause is found: the cache was read before it was written.', 'Üç dosyadan ikisi hazır, sonuncusu testte.', 'Two prices were rounded twice, both are mended.', 'Every example runs again.'];
 const JOBS = ['Read the error log of last night', 'Check the time zones', 'Find every caller of parseDate', 'Write the failing test first', 'Compare the two exports', 'Try the upgrade on a copy', 'Test on a slow network', 'Rename the settings keys', 'Read the docs of the API'];
 
-const ORDERS: Record<string, string> = { harbor: 'Work without a network by Friday. Nothing may get lost.', atlas: 'Filtreler bugün bitsin, import gece çalışsın.', 'little-shop': 'Every screen in dark, and the costs of each day.', tooling: 'Bring payments to version 5 this week. Nothing may change on old receipts.' };
+const ORDERS: Record<string, string> = { 'Moon lander': 'Land in every crater.', harbor: 'Work without a network by Friday. Nothing may get lost.', atlas: 'Filtreler bugün bitsin, import gece çalışsın.', 'little-shop': 'Every screen in dark, and the costs of each day.', tooling: 'Bring payments to version 5 this week. Nothing may change on old receipts.' };
 
 export interface Who {
   n: string;
@@ -72,9 +72,17 @@ const TALKS: Record<string, [from: string, to: string, text: string, min: number
   atlas: [['Search filters', 'Nightly import', 'Which table do I read tomorrow?', 31], ['Nightly import', 'Search filters', 'The import writes the new table from tonight', 27]],
   'little-shop': [['Dark theme', 'Cost report', 'src/window/report/DayTotalsByPersonAndProject.tsx is mine', 3], ['Cost report', 'Dark theme', 'Look at src/window/report/DayTotalsByPersonAndProject.tsx', 2]],
 };
+// 'agents': many agents of one chat, in the two teams of a workflow. It is the invented lander for the Moon again (task-days.ts).
+const CRATERS = ['Tycho', 'Plato', 'Kepler', 'Clavius', 'Gassendi', 'Eudoxus', 'Aristarchus', 'Copernicus', 'Langrenus'];
+const HARD = [...[1, 2, 3, 4].flatMap((engine) => [200, 90, 40, 15, 5].map((m) => `Kill engine ${engine} at ${m} m`)), ...[30, 20, 10].map((m) => `Boulder at ${m} m`), ...[4, 8, 12, 16].map((deg) => `Tilt it ${deg} degrees`), 'Blind the camera', 'Dust on the camera', 'Land with 5 % fuel', 'Land with 2 % fuel', 'Land in the dark', 'Two engines out', 'Drop it from 3 m', 'Boulder on the left', 'Boulder on the right', 'Land on a ridge', 'Land on the rim', 'Full tanks', 'Lose the height'];
+const TEAMS: [team: string, jobs: string[], does: string][] = [
+  ['Landers', Array.from({ length: 45 }, (_, i) => `Land in ${CRATERS[i % CRATERS.length]} ${1 + Math.floor(i / CRATERS.length)}`), 'Running npm run land'],
+  ['Engines', HARD, 'Running npm run land'],
+];
+const LANDINGS = ['Names of the craters', 'Draw the stars', 'Round the height once', 'Shorter log', 'A flag for the ground', 'Sound of the engines', 'Why is the replay slow', 'Colours of the ground'];
 const SWARM: Who[] = [
-  { n: 'Find and prove every fault before the release', says: '31 areas are read, 54 are still open. Nine faults are proved so far; two of them lose data, and both have a test that fails.', agents: [85, 0] },
-  { n: 'Release notes', a: 'g', by: 'Find and prove every fault before the release', says: 'The notes hold what is proved, and nothing else.', min: 5 },
+  { n: 'Try every crater before the launch', says: 'All 85 are on the way down. I tell you at once when one of them fails.', agents: [85, 0] },
+  { n: 'Flight report', a: 'g', by: 'Try every crater before the launch', says: 'The report has one line for each crater.', min: 5 },
 ];
 
 export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now()): DemoData {
@@ -83,8 +91,8 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   if (day === 'work' || day === 'busy') return workDay(data, snap.state, day === 'busy' ? 5 : 2, now);
   const { state } = snap;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3, talk: 5, full: 6 }[day as Exclude<ProjectsDay, 'work' | 'busy'>]);
-  const projects: Project[] = names.map((name) => ({ id: name, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
+  const names = day === 'agents' ? ['Moon lander', 'Night mechanic'] : NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, eleven: 11, idle: 3, talk: 5, full: 6 }[day as Exclude<ProjectsDay, 'work' | 'busy' | 'agents'>]);
+  const projects: Project[] = names.map((name) => ({ id: name, name, repoPath: `/Users/demo/code/${name.toLowerCase().replace(' ', '-')}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
   const accounts = { w: 'acc-work', p: 'acc-personal', g: 'acc-gemini' };
   const like = state.chats[0]!;
   let nr = 0;
@@ -92,12 +100,14 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
     ...like, id: `${projectId}-${++nr}`, name, projectId, accountId: 'acc-work', taskId: null, parentId: null, startedBy: null, isCoder: false, state: 'idle', waitingFor: null, step: null, quietSince: null, agents: undefined, openRequests: undefined,
     needs: undefined, called: undefined, failedCommand: null, found: null, closedAt: null, unread: false, screenWaits: null, limitResetsAt: null, openElsewhere: false, moved: null, stoppedAt: null, words: undefined, createdAt: ago(300 - nr), lastTurnAt: ago(5), ...x,
   });
+  const swarm = (id: Id): ChatAgent[] =>
+    TEAMS.flatMap(([team, jobs, step], t) => jobs.map((name, i) => ({ ...agent(id, i, false), id: `${id}t${t}a${i}`, callId: `${id}t${t}a${i}`, name, kind: '', step, run: { id: `${id}r${t}`, name: team, phase: '' }, lastAt: ago(i % 14 === 9 ? 9 : 1) })));
   const agent = (id: Id, i: number, done: boolean): ChatAgent => ({ id: `${id}a${i}`, parentId: null, callId: `${id}a${i}`, name: `${JOBS[i % JOBS.length]}${i < JOBS.length ? '' : ` ${1 + Math.floor(i / JOBS.length)}`}`, kind: i % 3 ? 'implementer' : 'Explore', state: done ? 'done' : 'working', step: done ? null : 'Running the unit tests', startedAt: ago(30), endedAt: done ? ago(4) : null, lastAt: ago(done ? 4 : i % 7 === 5 ? 9 : 1) });
   const chats: Chat[] = [];
   const messages: Message[] = [];
   const idOf = (name: string) => chats.find((c) => c.name === name)!.id;
   // Two projects of 'three' work, the third is quiet.
-  const busy = (name: string): Who[] => (day === 'idle' ? [] : day === 'full' ? (FULL[name] ?? []) : day === 'agents' && name === 'harbor' ? SWARM : day === 'three' && name === 'little-shop' ? [] : (BUSY[name]?.who ?? []));
+  const busy = (name: string): Who[] => (day === 'idle' ? [] : day === 'full' ? (FULL[name] ?? []) : name === 'Moon lander' ? SWARM : day === 'three' && name === 'little-shop' ? [] : (BUSY[name]?.who ?? []));
   for (const p of projects) {
     for (const w of busy(p.name)) {
       const min = w.min ?? 1;
@@ -112,18 +122,19 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
         lastTurnAt: ago(min),
         words: { seq: 9, asked: { text: ORDERS[p.name] ?? 'Look at this one, please.', at: ago(w.by ? 95 : 90), ...(w.by && { byChat: true as const }) }, orderAt: ago(90), answeredAt: ago(min), userAt: ago(90), ...(w.says && { said: { text: w.says, at: ago(min) } }), ...(w.asks && { asks: { id: 'q', text: w.asks, at: ago(min) } }), ...(w.crashed && { failed: { text: 'the CLI ended with code 1.', at: ago(min) } }) },
       });
-      if (w.agents) c.agents = Array.from({ length: w.agents[0] + w.agents[1] }, (_, i) => agent(c.id, i, i % 2 === 1 ? i < 2 * w.agents![1] : i >= 2 * w.agents![0]));
+      if (w.agents) c.agents = day === 'agents' ? swarm(c.id) : Array.from({ length: w.agents[0] + w.agents[1] }, (_, i) => agent(c.id, i, i % 2 === 1 ? i < 2 * w.agents![1] : i >= 2 * w.agents![0]));
       chats.push(c);
     }
   }
   for (const p of projects) for (const [from, to, text, min] of busy(p.name).length ? ((day === 'talk' ? TALKS[p.name] : BUSY[p.name]?.talks) ?? []) : [])
     if (chats.some((c) => c.name === from) && chats.some((c) => c.name === to)) messages.push({ id: `m${messages.length}`, from: idOf(from), to: idOf(to), kind: 'tell', text, summary: text, replyTo: null, status: 'delivered', reason: null, at: ago(min) } as Message);
   const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], talk: [96, 71, 58, 41, 24], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1], full: MANY }[day as Exclude<ProjectsDay, 'work' | 'busy'>];
+  const old = day === 'agents' ? LANDINGS : OLD;
   projects.forEach((p, k) => {
     for (let i = 0; i < many[k]!; i++) {
-      const min = k * 700 + 60 + i * i * 47 + i * 300;
+      const min = (day === 'agents' ? 2 + k : k) * 700 + 60 + i * i * 47 + i * 300;
       const fresh = i === 0 && k % 2 === 0;
-      chats.push(chat(p.id, `${OLD[(i + 5 * k) % OLD.length]}${i < OLD.length ? '' : ` ${1 + Math.floor(i / OLD.length)}`}`, { accountId: Object.values(accounts)[i % 3]!, createdAt: ago(min + 60), lastTurnAt: ago(min), words: { seq: 9, answeredAt: ago(min), orderAt: ago(min + 30), said: { text: SAID[(i + k) % SAID.length]!, at: ago(min) } }, lookedAt: fresh ? ago(min + 40) : ago(1) }));
+      chats.push(chat(p.id, `${old[(i + 5 * k) % old.length]}${i < old.length ? '' : ` ${1 + Math.floor(i / old.length)}`}`, { accountId: Object.values(accounts)[i % 3]!, createdAt: ago(min + 60), lastTurnAt: ago(min), words: { seq: 9, answeredAt: ago(min), orderAt: ago(min + 30), said: { text: day === 'agents' ? 'It is done, and every test passes.' : SAID[(i + k) % SAID.length]!, at: ago(min) } }, lookedAt: fresh ? ago(min + 40) : ago(1) }));
     }
   });
   const letter = (app: AppState, n: number): EngineEvent => {

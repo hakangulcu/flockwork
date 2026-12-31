@@ -39,16 +39,16 @@ it('the heads count as ready only what each row calls so: with a reason behind i
   const { app } = withSwitchesDay(makeDemo(NOW), 'usual').events.reduce(reduce, initialState);
   const heads = (failed: Id[], unread: Id[] = []) => {
     const checks = (id: Id) => ({ failed: failed.includes(id) ? 1 : 0, kinds: [] }); // "no test run was seen" where none failed
-    const model = new Model({ ...app!, projects: app!.projects.map((p) => ({ ...p, trusted: { at: AT, folder: '/' } })), tasks: app!.tasks.filter((t) => ['dark', 'search', 'cart'].includes(t.id)).map((t) => ({ ...t, checks: checks(t.id) })) }, {}, new Set(), NOW);
+    const model = new Model({ ...app!, projects: app!.projects.map((p) => ({ ...p, trusted: { at: AT, folder: '/' } })), tasks: app!.tasks.filter((t) => ['fuel', 'engine', 'soft'].includes(t.id)).map((t) => ({ ...t, checks: checks(t.id) })) }, {}, new Set(), NOW);
     const merges: Merges = new Map(mergeAsks(model).flatMap((a) => (unread.includes(a.taskId) ? [] : [[a.key, { step: 'ready' as const, way: 'merge' as const }]])));
     const ways = { model, ready: readyIn(model, merges), at: null, open() {} };
     const says = (what: Parameters<typeof createElement>[0], props: object = {}) => renderToStaticMarkup(createElement(WaysTo, { value: ways }, createElement(what, props))).replace(/<[^>]+>/g, '');
-    return [says(ToSwitches as never, { project: model.task('dark')!.projectId }), says(MostReady), homeOf(model, merges, AT).ready.length];
+    return [says(ToSwitches as never, { project: model.task('fuel')!.projectId }), says(MostReady), homeOf(model, merges, AT).ready.length];
   };
   expect(heads([])).toEqual(['3 ready to merge', 'See them together', 3]);
-  expect(heads(['cart'])).toEqual(['2 ready to merge', 'See them together', 2]);
-  expect(heads(['cart', 'search'])).toEqual(['1 ready to merge', '', 1]);
-  expect(heads(['cart'], ['search'])).toEqual(['1 ready to merge', '', 1]);
+  expect(heads(['soft'])).toEqual(['2 ready to merge', 'See them together', 2]);
+  expect(heads(['soft', 'engine'])).toEqual(['1 ready to merge', '', 1]);
+  expect(heads(['soft'], ['engine'])).toEqual(['1 ready to merge', '', 1]);
 });
 
 describe('what he wanted with a task', () => {
@@ -268,29 +268,29 @@ describe('the page', () => {
     const { app } = withSwitchesDay(makeDemo(), 'usual').events.reduce(reduce, initialState);
     const model = new Model({ ...app!, tasks: app!.tasks.map((t) => (pairs[t.id] ? { ...t, pair: pairs[t.id] } : t)), mixes: [m] }, {}, new Set(), NOW);
     vi.stubGlobal('innerWidth', 1440);
-    return renderToStaticMarkup(createElement(Page, { model, conn: {} as Connection, run: async () => null, projectId: 'p-shop', covered: 0, onOpen() {}, onBack() {}, onMap() {}, onSetting() {}, mix: m, product: 'shop' }));
+    return renderToStaticMarkup(createElement(Page, { model, conn: {} as Connection, run: async () => null, projectId: 'p-lander', covered: 0, onOpen() {}, onBack() {}, onMap() {}, onSetting() {}, mix: m, product: 'Moon lander' }));
   };
-  const merged = { at: AT, way: 'merge' as const, done: ['dark'], stopped: null };
+  const merged = { at: AT, way: 'merge' as const, done: ['fuel'], stopped: null };
   const ticks = (html: string) => html.split('class="mx-tick"').length - 1;
 
   it('has a tick for what is merged, and a switch again when the task has something new', () => {
     // while it goes the engine still lists it
-    const goes = page(mix([task('dark', true), task('cart', true)], { doing: 'merge', merged }));
-    expect([ticks(goes), goes.includes('data-switch="dark"')]).toEqual([1, false]);
+    const goes = page(mix([task('fuel', true), task('soft', true)], { doing: 'merge', merged }));
+    expect([ticks(goes), goes.includes('data-switch="fuel"')]).toEqual([1, false]);
     // sent back, and committed since; the page opens anew
-    const back = page(mix([task('dark'), task('cart')], { merged }));
-    expect([ticks(back), back.includes('data-switch="dark"'), back.includes('Switch all on')]).toEqual([0, true, true]);
+    const back = page(mix([task('fuel'), task('soft')], { merged }));
+    expect([ticks(back), back.includes('data-switch="fuel"'), back.includes('Switch all on')]).toEqual([0, true, true]);
   });
 
   it('has "Switch all on" only while one more could go in', () => {
-    const cart = task('cart', false, unfit('tasks', 'on', ['dark']));
+    const soft = task('soft', false, unfit('tasks', 'on', ['fuel']));
     const words = (tasks: MixTask[], pairs?: Record<Id, TaskPair>) => /Switch all (on|off)/.exec(page(mix(tasks), pairs))?.[0];
-    expect(words([task('dark', true), cart])).toBeUndefined();
-    expect(words([task('dark', true), task('search', true), cart])).toBe('Switch all off');
-    expect(words([task('dark'), cart])).toBe('Switch all on');
+    expect(words([task('fuel', true), soft])).toBeUndefined();
+    expect(words([task('fuel', true), task('engine', true), soft])).toBe('Switch all off');
+    expect(words([task('fuel'), soft])).toBe('Switch all on');
     // One of two is left out: all that is ready is on.
-    const pair: TaskPair = { other: 'cart', question: '', here: 'A', there: 'B', about: { here: '', there: '' }, since: AT, made: false };
-    expect(words([task('dark'), task('search', true), task('cargo', true)], { dark: pair })).toBe('Switch all off');
+    const pair: TaskPair = { other: 'soft', question: '', here: 'A', there: 'B', about: { here: '', there: '' }, since: AT, made: false };
+    expect(words([task('fuel'), task('engine', true), task('watch', true)], { fuel: pair })).toBe('Switch all off');
   });
 });
 

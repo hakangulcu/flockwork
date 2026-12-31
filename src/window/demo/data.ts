@@ -54,6 +54,7 @@ export interface DemoData {
   ready?: Id[]; // the only tasks with work to merge; missing: every one has some
   pulls?: Record<Id, PullSaid>; // what GitHub says of the pull requests of tasks (pull-day.ts)
   keeps?: Record<Id, FinishBlocker>; // what Finish finds in a task that would be lost (both-day.ts)
+  screens?: Record<Id, (cols: number, rows: number) => string>; // what the terminals of chats show (claude-screen.ts); of the others one line that says that no CLI runs
   merges?: Record<Id, Partial<MergeState>>; // where the branches of tasks stand, when a day says so (task-days.ts)
 }
 
