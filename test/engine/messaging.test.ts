@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs, { appendFileSync, cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
@@ -2364,18 +2364,34 @@ describe('permission requests', () => {
 
   it('a request that was open when the app ended is closed when it starts, behind the end of its turn: it does not stand in front of a new one', async () => {
     h = await startHarness();
-    await h.setup({ Chat: 'Claude Work' });
-    const [chatId, { dataDir }, chat] = [h.chat('Chat').id, h, { ...h.chat('Chat') }];
+    await h.setup({ Left: 'Claude Work', Agent: 'Claude Work', Shell: 'Claude Work' });
+    const { dataDir } = h;
+    const chats = ['Left', 'Agent', 'Shell'].map((name) => ({ ...h.chat(name) }));
     await h.close(true);
-    const store = new Store(dataDir);
     const asks = (requestId: string): TranscriptItem => ({ type: 'permission_request', requestId, tool: 'Bash', input: {} });
     const end: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
-    for (const item of [asks('of a turn'), end, asks('left'), asks('answered'), { type: 'permission_closed', requestId: 'answered', allow: true }] as TranscriptItem[]) store.appendTranscript(chatId, new Date().toISOString(), item);
-    store.putChat({ ...chat, state: 'needs_permission' });
+    const lines: Record<string, TranscriptItem[]> = {
+      Left: [asks('of a turn'), end, asks('left'), asks('answered'), { type: 'permission_closed', requestId: 'answered', allow: true }],
+      Agent: [asks('of an agent'), { ...end, open: ['of an agent'] }],
+      Shell: [asks('of a turn'), end, { type: 'shell', id: 's', command: 'ls' }, { type: 'shell_end', id: 's', exitCode: 0, ended: null, text: '' }],
+    };
+    const store = new Store(dataDir);
+    for (const chat of chats) {
+      for (const item of lines[chat.name]!) store.appendTranscript(chat.id, new Date().toISOString(), item);
+      store.putChat({ ...chat, state: chat.name === 'Shell' ? 'idle' : 'needs_permission' });
+    }
+    const open = chats.map((c) => store.openPermissions(c.id));
     store.close();
+    const asked = vi.spyOn(Store.prototype, 'openPermissions');
     h = await startHarness({ dataDir });
-    const items = ((await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
-    expect(items.flatMap((i) => (i.type === 'permission_closed' ? [i.requestId] : i.type === 'turn_end' ? ['end'] : []))).toEqual(['end', 'answered', 'end', 'left']);
+    const about = asked.mock.calls.map(([id]) => id);
+    asked.mockRestore();
+    const said = await Promise.all(chats.map(async (c) => ((await h.cmd({ type: 'get_transcript', chatId: c.id, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item)));
+    const [left, agent, shell] = said.map((items) => items.flatMap((i) => (i.type === 'permission_closed' ? [i.requestId] : i.type === 'turn_end' ? ['end'] : [])));
+    expect({ left, agent, shell }).toEqual({ left: ['end', 'answered', 'end', 'left'], agent: ['end', 'end'], shell: ['end'] });
+    // Each start closes what the question finds, and asks it only where a line behind the last end can be a request.
+    expect(open).toEqual([['left'], [], []]);
+    expect(about).toEqual([chats[0]!.id]);
   });
 
   let reply: ReturnType<typeof gate>;
