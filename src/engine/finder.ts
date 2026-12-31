@@ -14,6 +14,7 @@ import type { Account, Chat, Id, Project } from '../shared/protocol.js';
 import { endedAsking } from '../shared/says.js';
 import { realPath, type Process } from './adapters/common.js';
 import type { Adapter, DescribedSession, OpenSession } from './adapters/types.js';
+import { every } from './clock.js';
 import { gitPlace, inTempFolder } from './repos.js';
 import type { ProcessTable } from './process-table.js';
 import type { StartedChats } from './started.js';
@@ -40,7 +41,8 @@ export interface FinderDeps {
   foundChats(): Chat[]; // on the map
   leftChats(): Chat[]; // found ones that are not
   chatWith(accountId: Id, sessionId: string): Chat | undefined; // on the map
-  holds(accountId: Id, sessionId: string): boolean; // a chat of the app, or one the user took out of it
+  holds(sessionId: string): boolean; // a chat of the app, or one the user took out of it
+  held(): ReadonlySet<string | null>; // all the sessions that `holds` says yes to
   goneWorktree(cwd: string): string | null | undefined; // the repository of a task whose worktree held this folder; null: not known; undefined: it held none
   removedProjectAt(folder: string): Project | undefined;
   // Puts it on the map, or back on it: where the chat that started it is, else in the user's project that holds it, else in
@@ -56,7 +58,7 @@ export interface FinderDeps {
 }
 
 export class ChatFinder {
-  private timer: NodeJS.Timeout | null = null;
+  private end: (() => void) | null = null;
   private skipped = false; // every second look, while nothing works
   private running: Promise<void> | null = null;
   reads = false; // the first look goes on: with many chats open it takes a while
@@ -76,19 +78,18 @@ export class ChatFinder {
 
   // Settles when the first look is over, or takes too long: what waits for it goes on then.
   async start(): Promise<void> {
-    this.timer ??= setInterval(() => {
+    this.end ??= every(this.lookMs / 2, () => {
       this.skipped = !this.skipped && !this.deps.busy();
       if (!this.skipped) void this.look();
-    }, this.lookMs / 2);
-    this.timer.unref();
+    });
     this.reads = this.deps.on();
     await Promise.race([this.look(), new Promise((resolve) => setTimeout(resolve, FIRST_MS).unref())]);
     this.reads = false;
   }
 
   shutdown(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.end?.();
+    this.end = null;
   }
 
   // The user turned the switch.
@@ -212,7 +213,7 @@ export class ChatFinder {
       return;
     }
     const key = `${s.accountId} ${s.sessionId}`;
-    if ((!caller && (this.noPlace.get(key) ?? 0) > this.deps.now()) || this.deps.holds(s.accountId, s.sessionId)) return;
+    if ((!caller && (this.noPlace.get(key) ?? 0) > this.deps.now()) || this.deps.holds(s.sessionId)) return;
     const account = this.deps.accounts().find((a) => a.id === s.accountId);
     const chat = account && (await adapter.describeSession?.(account, s));
     if (!chat) return; // nothing is written yet
@@ -272,7 +273,9 @@ export class ChatFinder {
   private clearUp(): void {
     const now = this.deps.now();
     const accounts = new Set(this.deps.accounts().map((a) => a.id));
-    const gone = this.deps.foundChats().filter((c) => !accounts.has(c.accountId) || this.deps.holds(c.accountId, c.sessionId!) || (c.closedAt && now - Date.parse(c.closedAt) >= CLOSED_STAYS_MS && !endedAsking(c)));
+    const found = this.deps.foundChats();
+    const held = found.length ? this.deps.held() : new Set<string | null>(); // at once for all: that asks every chat
+    const gone = found.filter((c) => !accounts.has(c.accountId) || held.has(c.sessionId) || (c.closedAt && now - Date.parse(c.closedAt) >= CLOSED_STAYS_MS && !endedAsking(c)));
     if (gone.length) this.deps.leave(gone);
     if (this.deps.on()) this.dropOld(this.deps.leftChats().filter((c) => !accounts.has(c.accountId)));
   }

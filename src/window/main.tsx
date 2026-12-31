@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { PROTOCOL_VERSION } from '../shared/protocol';
 import { App, EngineDown } from './App';
+import { breatheTogether } from './calm/breath';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
 import { Empty } from './components/parts';
 import { withAccounts, type AccountsDay } from './demo/accounts-day';
@@ -39,6 +40,7 @@ async function start() {
   tellTimesAs(bridge?.times);
   tellHome(bridge?.home);
   if (bridge) growWithWindow(bridge);
+  breatheTogether(document);
   let info: ConnectionInfo;
   try {
     info = bridge ? await bridge.connection() : { mode: 'demo', reason: 'Opened outside the app.' };

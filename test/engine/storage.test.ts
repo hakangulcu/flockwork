@@ -1,10 +1,11 @@
 // What the engine does when its database cannot be written.
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { Store } from '../../src/engine/store.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Store } from '../../src/engine/store.js';
 import type { Chat } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, type Harness, type Script } from './harness.js';
 
@@ -161,6 +162,66 @@ it('a restart has the projects and chats in the order they came, whatever was wr
   h = await startHarness({ dataDir });
   const { projects, chats } = h.engine.snapshot();
   expect([...projects, ...chats].map((x) => x.name)).toEqual(['Demo', 'Two', 'A', 'B']);
+});
+
+it('a start prepares no statement again for each chat', async () => {
+  h = await startHarness();
+  const names = Array.from({ length: 12 }, (_, n) => `C${n}`);
+  await h.setup(Object.fromEntries(names.map((n) => [n, 'Claude Work'])));
+  const { dataDir } = h;
+  const ids = names.map((n) => h.chat(n).id);
+  await h.close(true);
+  const store = new Store(dataDir);
+  const at = new Date().toISOString();
+  for (const id of ids) {
+    store.appendTranscript(id, at, { type: 'user_text', text: 'hi', from: 'user' });
+    store.putMessage({ id: `m-${id}`, from: 'user', to: id, kind: 'user', text: 'hi', replyTo: null, status: 'queued', reason: null, at });
+  }
+  store.close();
+  const prepared = vi.spyOn(DatabaseSync.prototype, 'prepare');
+  h = await startHarness({ dataDir });
+  const times = new Map<string, number>();
+  for (const [sql] of prepared.mock.calls) times.set(sql, (times.get(sql) ?? 0) + 1);
+  prepared.mockRestore();
+  expect([...times].filter(([, n]) => n >= names.length)).toEqual([]);
+});
+
+it('lines whose chat never came are gone after a start, and one that has none deletes nothing', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'orch-ahead-'));
+  after.push(() => rmSync(dir, { recursive: true, force: true }));
+  let store = new Store(dir);
+  const id = await store.linesAhead([{ at: new Date().toISOString(), item: { type: 'note', text: 'from before' } }]);
+  store.close();
+  const ran = vi.spyOn(DatabaseSync.prototype, 'exec');
+  const deletes = () => ran.mock.calls.splice(0).filter(([sql]) => sql.includes('DELETE FROM transcript')).length;
+  store = new Store(dir);
+  expect([store.lastSeq(id), store.settingsFrom('ahead:'), deletes()]).toEqual([0, [], 1]);
+  store.close();
+  store = new Store(dir);
+  store.close();
+  const again = deletes();
+  ran.mockRestore();
+  expect(again).toBe(0);
+});
+
+it('chats with equal slash commands share one list after a start, and one that gets others leaves the rest as they were', async () => {
+  h = await startHarness();
+  await h.setup({ A: 'Claude Work', B: 'Claude Work', C: 'Claude Work' });
+  const list = (...names: string[]) => names.map((name) => ({ name, description: `${name} it`, hint: '' }));
+  const says = (name: string, ...names: string[]) => h.proc(name).emit({ type: 'commands', commands: list(...names) });
+  says('A', 'compact', 'review');
+  says('B', 'compact', 'review');
+  says('C', 'compact', 'test');
+  const { dataDir } = h;
+  await h.close(true);
+  h = await startHarness({ dataDir });
+  const of = () => ['A', 'B', 'C'].map((n) => h.chat(n).commands);
+  expect(of()).toEqual([list('compact', 'review'), list('compact', 'review'), list('compact', 'test')]);
+  expect(of()[0]).toBe(of()[1]);
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'hi' });
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+  says('A', 'compact');
+  expect(of()).toEqual([list('compact'), list('compact', 'review'), list('compact', 'test')]);
 });
 
 // B's ask waits in A for the next turn when A's turn ends in a database that takes no write.

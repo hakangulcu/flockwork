@@ -89,7 +89,7 @@ class Life {
     const { world } = this;
     const real = provider === 'claude' ? code.createClaudeAdapter({ home, command: 'false' }) : provider === 'gemini' ? code.createGeminiAdapter({ home, command: 'false' }) : null;
     const reads = {};
-    for (const k of ['listExisting', 'openElsewhereIds', 'openSessions', 'openSince', 'describeSession', 'peerLines', 'outsideStatus', 'sessionFile', 'readTranscript']) if (real?.[k]) reads[k] = real[k].bind(real);
+    for (const k of ['listExisting', 'openElsewhereIds', 'openSessions', 'openSigns', 'openSince', 'describeSession', 'peerLines', 'outsideStatus', 'sessionFile', 'readTranscript']) if (real?.[k]) reads[k] = real[k].bind(real);
     return {
       listExisting: async () => [],
       ...reads,
@@ -434,6 +434,7 @@ class World {
     if (dies) {
       life.over = true;
       clock.stopAll();
+      regular?.clear();
       processes.drop(process.pid);
       for (const p of processes.all.values()) if (p.ppid === process.pid) p.ppid = 1; // its CLIs are left
       // What runs in terminals goes on, but nothing of what they had planned.
@@ -793,6 +794,7 @@ furnish();
 const load = (file) => import(pathToFileURL(path.join(build, file)).href);
 const record = new Recorder(clock, [[root, '<day>'], [build, '<build>']]);
 record.tapDatabase({ DatabaseSync, StatementSync });
+const { looks: regular } = await load('engine/clock.js').catch(() => ({})); // an older build has none
 const code = Object.assign({}, ...(await Promise.all(['engine/engine.js', 'engine/store.js', 'engine/mcp.js', 'engine/accounts.js', 'engine/adapters/claude.js', 'engine/adapters/gemini.js'].map(load))));
 processes.tell = (line) => record.say('runs', line);
 process.on('unhandledRejection', (err) => record.say('log', `BUG: nobody caught ${err?.stack ?? err}`));
@@ -855,7 +857,9 @@ try {
 const db = new DatabaseSync(fs.readdirSync(data).filter((f) => /\.(db|sqlite3?)$/.test(f)).map((f) => path.join(data, f))[0], { readOnly: true });
 for (const { name } of db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()) {
   if (['transcript', 'messages'].includes(name)) continue; // each of their rows is in the record already, and never changes without a write
-  for (const row of db.prepare(`SELECT * FROM "${name}"`).all()) record.say('left', `${name} ${JSON.stringify(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, parsed(v)])))}`);
+  const all = db.prepare(`SELECT * FROM "${name}"`);
+  all.setReadBigInts(true); // the search has numbers that a JavaScript number cannot hold
+  for (const row of all.all()) record.say('left', `${name} ${JSON.stringify(Object.fromEntries(Object.entries(row).map(([k, v]) => [k, parsed(typeof v === 'bigint' ? String(v) : v)])))}`);
 }
 db.close();
 const tree = (folder) =>

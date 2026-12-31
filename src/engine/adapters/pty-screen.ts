@@ -13,6 +13,7 @@ const require = createRequire(import.meta.url);
 // How much of what a CLI drew is kept, in characters. A CLI that draws on a screen of its own (Claude's "fullscreen")
 // needs only the last picture; else this is also what can be scrolled back to after a window opens.
 const KEEP = 1_000_000;
+const PACK = 64_000; // so many characters are packed at a time
 
 // node-pty with its prebuilt binary. npm unpacks the small program it starts processes with without the right to run it.
 export function loadPty(): typeof import('node-pty') {
@@ -51,10 +52,13 @@ function withoutSpare(start: () => IPty): IPty {
   return term;
 }
 
-// What was drawn so far, without its oldest part when it grew too long.
+// What was drawn so far, without its oldest part when it grew too long. It comes in ten thousands of small pieces, and a string
+// takes two bytes for each letter once one of them is like those of the spinner. So all but the newest is kept as UTF-8.
 export class Drawn {
-  private parts: string[] = [];
-  private size = 0;
+  private packs: { bytes: Buffer; as: BufferEncoding }[] = [];
+  private parts: string[] = []; // not packed yet
+  private unpacked = 0; // their size
+  private size = 0; // of all
   private readonly modes = new Modes();
   whole = true;
 
@@ -63,18 +67,33 @@ export class Drawn {
   push(data: string): void {
     this.modes.read(data);
     this.parts.push(data);
+    this.unpacked += data.length;
     this.size += data.length;
-    if (this.size <= this.keep * 1.25) return;
-    const text = this.parts.join('').slice(-this.keep);
-    this.parts = [text.slice(Math.max(0, text.indexOf('\x1b')))]; // not from the middle of a sequence
-    this.size = this.parts[0]!.length;
-    this.whole = false;
+    if (this.size > this.keep * 1.25) {
+      const text = this.all.slice(-this.keep);
+      const kept = text.slice(Math.max(0, text.indexOf('\x1b'))); // not from the middle of a sequence
+      this.size = kept.length;
+      this.whole = false;
+      this.packs = [];
+      this.pack(kept);
+    } else if (this.unpacked >= PACK) this.pack(this.parts.join(''));
+  }
+
+  private pack(text: string): void {
+    const as = /\p{Surrogate}/u.test(text) ? 'utf16le' : 'utf8'; // half of a sign, cut in two by a piece, has no UTF-8
+    this.packs.push({ bytes: Buffer.from(text, as), as });
+    this.parts = [];
+    this.unpacked = 0;
+  }
+
+  private get all(): string {
+    return this.packs.map((p) => p.bytes.toString(p.as)).join('') + this.parts.join('');
   }
 
   get text(): string {
-    if (this.whole) return this.parts.join('');
+    if (this.whole) return this.all;
     this.modes.set.delete('2026'); // "hold the picture back": only for one frame
-    return `\x1bc${[...this.modes.set].map(([name, on]) => `\x1b[?${name}${on}`).join('')}${this.parts.join('')}`;
+    return `\x1bc${[...this.modes.set].map(([name, on]) => `\x1b[?${name}${on}`).join('')}${this.all}`;
   }
 }
 

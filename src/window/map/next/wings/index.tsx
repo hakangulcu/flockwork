@@ -25,6 +25,7 @@ import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
 import { allAnew, allElsewhere, bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goBack, goTo, hasButtons, light, look, pan, resized, seenNow, settle, show, slideAgain, slideTo, tick, toNew, toTask, unlight, unreveal, zoomAt, zoomTo, type Seen } from './camera';
 import { canName } from './calm';
+import { Sheet } from './changes';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, isUnderHand, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { TaskTabs } from './TaskTabs';
 import { TABS, isThereToPress, onIsle, isSmall, tabsOf } from './focus';
@@ -98,6 +99,9 @@ export interface WingsHandle {
 }
 
 const BEAT = 15_000; // ages go on by themselves
+// What moves by itself gets some 30 pictures a second, however many the display can show; what he moves gets them all.
+const PACE = 25; // ms from one picture until the next one is asked for, which then comes with the display
+const HIS = 1500; // ms: so long after he pressed, turned or typed something it is he who moves the map
 const tasksOf = (m: Model): string | null => m.isles && JSON.stringify(m.isles.all.filter((t) => !t.other && t.roots.length).map((t) => t.id));
 const placesOf = (m: Model): string => JSON.stringify([[...m.places], m.isles?.key]);
 const ROOM = 'map:free:'; // so the window remembers who made room for whom, by project
@@ -185,7 +189,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const reach = useRef<HTMLDivElement>(null);
   const model = useRef<Model>(null);
   const colours = useRef<Palette>(null);
-  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, faults: 0, along: (): boolean => false });
+  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, faults: 0, along: (): boolean => false, sheet: new Sheet(), eye: '', at: 0, later: 0, hand: performance.now() });
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
@@ -220,7 +224,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (!m.isles || opens(m)) return;
     const { current: p } = placed;
     p.next = m.clock + 500;
-    if (!areApart(m)) return wake();
+    if (!areApart(m)) return goOn();
     const act = p.onPlaced && !m.offline ? toTell(m) : null;
     if (act) p.onPlaced!(act); // it is told as often as it is so: useHands.tsx sends it once
     const would = !act && p.onTidies ? wouldTidy(m) : null;
@@ -236,12 +240,15 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (!el || !m.VW || behind.current) return;
     m.side = m.VW - covered.current < 100 ? 0 : covered.current; // else the side has the whole window
     tick(m, r.last ? now - r.last : null);
-    r.last = now;
+    r.last = r.at = now;
     m.clock += m.dt * 1000;
     if (matchMedia('(prefers-reduced-motion:reduce)').matches) m.alive = false;
     const sharp = devicePixelRatio || 1;
     const [w, h] = [Math.round(m.VW * sharp), Math.round(m.VH * sharp)];
-    if (el.width !== w || el.height !== h) [el.width, el.height] = [w, h];
+    if (el.width !== w || el.height !== h) {
+      [el.width, el.height] = [w, h];
+      r.sheet.forget();
+    }
     const carried = r.along();
     // What he let go is told to the map a frame or two later: until then nothing goes back to where it was.
     const waits = !!m.dropped && m.clock < m.dropped.until && m.dropped.places === placesOf(m);
@@ -252,7 +259,17 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       m.dropped = null;
     }
     const goes = look(m) || carried || waits;
-    paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
+    const g = el.getContext('2d', { alpha: false })!;
+    const eye = `${m.k} ${m.tx} ${m.ty}`;
+    // While he looks at the same place only what changed is drawn. When the map itself moves nothing is where it was.
+    if (eye === r.eye) {
+      paint(m, r.sheet, colours.current!, sharp, r.dragged);
+      r.sheet.show(g, w, h);
+    } else {
+      r.sheet.forget();
+      paint(m, g, colours.current!, sharp, r.dragged);
+    }
+    r.eye = eye;
     if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
     const close = (box: HTMLElement, id: Id, shut: boolean) => {
       const had = shut && document.activeElement;
@@ -321,7 +338,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     const rests = !goes && !m.moving && m.still >= 11;
     const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
-    if (!rests || (m.isles && m.opened !== null && opens(m))) wake();
+    if (!rests || (m.isles && m.opened !== null && opens(m))) goOn();
     else r.last = 0;
     if (m.isles && (rests || m.clock > placed.current.next)) keepPlaces(m);
     if (!rests && !comes) return;
@@ -347,13 +364,25 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       release(m);
       m.hov = null;
       if (el) el.width = 0;
+      r.sheet.forget();
       [r.dragged, r.last] = [false, 0];
       if (r.faults++ < 3) wake();
     }
   }, [draws]); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {
-    if (!run.current.frame) run.current.frame = requestAnimationFrame(step);
+    const { current: r } = run;
+    clearTimeout(r.later);
+    r.later = 0;
+    if (!r.frame) r.frame = requestAnimationFrame(step);
   }, [step]);
+  const goOn = useCallback(() => {
+    const { current: r } = run;
+    if (r.frame || r.later) return;
+    const now = performance.now();
+    const wait = r.dragged || now < r.hand + HIS ? 0 : r.at + PACE - now;
+    if (wait <= 0) wake();
+    else r.later = window.setTimeout(wake, wait);
+  }, [wake]);
   // While it opens it is drawn before the window shows it: with the size of its window, and with all questions measured in their
   // cards. So the first picture is the one it rests in.
   const drawAtOnce = () => {
@@ -412,14 +441,24 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       run.current.last = 0; // the clock of the frames is another one
     });
     eye.observe(root.current!);
+    // The canvas is empty, or its letters are other ones: nothing on it counts any more.
+    const anew = () => {
+      run.current.sheet.forget();
+      wake();
+    };
+    const el = canvas.current!;
+    el.addEventListener('contextrestored', anew);
     void document.fonts?.ready.then(() => {
       forget();
-      wake();
+      anew();
     });
     return () => {
       theme.disconnect();
       eye.disconnect();
       dark.removeEventListener('change', paintAll);
+      clearTimeout(run.current.later);
+      run.current.later = 0;
+      el.removeEventListener('contextrestored', anew);
       cancelAnimationFrame(run.current.frame);
       run.current.frame = 0;
     };
@@ -452,8 +491,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     } else if (m.VW && placed.current.anew && m.isles?.fresh) allAnew(m);
     if (!m.isles || m.isles.fresh) placed.current.anew = false;
     drawAgain();
-    wake();
-  }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, left, reads, hasSorts, wake]);
+    goOn();
+  }, [here, offline, keeps, heard?.keeps, arranged, signs, saw, left, reads, hasSorts, goOn]);
   useLayoutEffect(take, [take]);
   // It opens anew only when something would stand elsewhere then: else zoom and place stay too.
   const anew = () => {
@@ -467,6 +506,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const beat = useRef(() => {});
   beat.current = () => {
     if (document.hidden || behind.current) return;
+    run.current.sheet.forget(); // where a line goes over the edge of a place that was drawn again its smoothing can be a shade off
     take();
     if (shows && isLate(looked, isBusy(model.current!))) anew();
   };
@@ -483,8 +523,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     before.current = here.app;
     if (!was || was === here.app || offline || document.hidden || !model.current!.alive) return;
     send(model.current!, events(was, here.app, Date.now(), here.transcripts));
-    wake();
-  }, [here, offline, wake]);
+    goOn();
+  }, [here, offline, goOn]);
 
   // The sentence at the top left: the map steps aside for it.
   useLayoutEffect(() => {
@@ -611,6 +651,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // x, y: where the pointer is, on the page. gx, gy: what it took hold of, on the map. holds: he took something, and not the map.
     // over: it began on the buttons of a card. band: on the ground where the map ends. map: with the space bar or the middle button, so it is
     // the map that he takes, whatever is there.
+    const isHis = () => (run.current.hand = performance.now());
     let space = false;
     let drag: { x: number; y: number; far: boolean; id: string | null; gx: number; gy: number; holds: boolean; over: boolean; band?: true; map?: true } | null = null;
     // Nothing he does to the page while he holds something may lose it: Escape puts it back, and so does whatever ends the drag.
@@ -651,6 +692,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     };
     const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => el.addEventListener(type, f, { passive: false, signal: off.signal });
     const off = new AbortController();
+    for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown'] as const) addEventListener(type, isHis, { capture: true, passive: true, signal: off.signal });
     const isBand = (e: Event) => !!(e.target as HTMLElement).closest('.wings-band');
     const wheel = (e: WheelEvent) => {
       e.preventDefault();

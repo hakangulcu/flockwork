@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSyn
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { openDoor, type Door } from '../../src/engine/door.js';
 import { lineReader, ORCH_VERSION, doorDir, doorPath, placesPath, type FromDoor, type OrchStart, type ToDoor } from '../../src/shared/orch.js';
 import type { ChatScreen } from '../../src/engine/adapters/types.js';
+import type { Task } from '../../src/shared/protocol.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { git, makeRepo, startHarness, type FakeProcess, type Harness } from './harness.js';
 
@@ -215,7 +216,13 @@ it('lists the folders and accounts for the command while it is open', async () =
   const text = () => readFileSync(placesPath(h.dataDir), 'utf8').split('\n').sort().join('\n').trim();
   await h.waitFor(() => text().includes(worktree), 'the task');
   expect(text()).toBe([`agy ${realpathSync(h.dataDir)}`, 'claude /fake/.claude-personal', `claude ${realpathSync(h.dataDir)}/.claude`, `folder ${repo}`, `folder ${worktree}`].sort().join('\n'));
-  await h.cmd({ type: 'remove_project', projectId: h.engine.snapshot().projects[0]!.id });
+  // Another task needs no whole snapshot, which reads the messages from the disk.
+  const projectId = h.engine.snapshot().projects[0]!.id;
+  const whole = vi.spyOn(h.engine, 'snapshot');
+  const { worktreePath } = await h.cmd<Task>({ type: 'create_task', projectId, name: 'second' });
+  await h.waitFor(() => text().includes(`folder ${realpathSync(worktreePath!)}`), 'the second task');
+  expect(whole).not.toHaveBeenCalled();
+  await h.cmd({ type: 'remove_project', projectId });
   await h.waitFor(() => !/^folder/m.test(text()), 'the removal');
   await door!.close();
   expect(existsSync(placesPath(h.dataDir))).toBe(false);

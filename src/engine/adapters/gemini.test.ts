@@ -12,7 +12,7 @@ import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { executeGeminiCopy, fingerprintGeminiSession, geminiBrainDir, geminiEnv, hooksAreWeaker, planGeminiCopy, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig, undoGeminiPlan } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { geminiSubagentIds, logOf, readGeminiTranscript, resultOf } from './gemini-log.js';
-import { geminiFilesSign, geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
+import { geminiFilesSign, geminiOpenElsewhereIds, geminiOpenSigns, ownGeminiPids } from './gemini-presence.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
 import { neverBegan } from '../../shared/checks.js';
@@ -1821,6 +1821,75 @@ describe('gemini adapter', () => {
       expect([...fallback]).toEqual(['held-1']);
     } finally {
       if (holder.exitCode === null) holder.kill();
+    }
+  });
+
+  it('starts lsof at a look only when a session changed or something runs that could hold one', async () => {
+    const [home, bin] = [tempDir(), tempDir()];
+    const cli = path.join(home, '.gemini/antigravity-cli');
+    for (const d of ['presence', 'brain']) fs.mkdirSync(path.join(cli, d), { recursive: true });
+    const lock = (id: string) => path.join(cli, 'presence', `${id}.lock`);
+    for (const id of ['one', 'two']) fs.writeFileSync(lock(id), '');
+    // Both programs count their runs and say what stands in their file; pgrep the processes there whose name has the pattern
+    // in it, with the first 15 letters of it, as the real one does.
+    const says = { lsof: 'cat', pgrep: `for pattern; do :; done; while read -r pid name; do echo "$name" | grep -Eqi -- "$pattern" && echo "$pid $(printf %.15s "$name")"; done; exit 0` };
+    const [lsofCommand, pgrepCommand] = (['lsof', 'pgrep'] as const).map((name) => {
+      const file = path.join(bin, name);
+      fs.writeFileSync(`${file}.says`, '');
+      fs.writeFileSync(file, `#!/bin/sh\necho >> '${file}.runs'\nexec < '${file}.says'\n${says[name]}\n`, { mode: 0o755 });
+      return file;
+    }) as [string, string];
+    const lsofs = () => (fs.existsSync(`${lsofCommand}.runs`) ? fs.readFileSync(`${lsofCommand}.runs`, 'utf8').length : 0);
+    const acc = account('gemini');
+    const opts = { lsofCommand, pgrepCommand, ownPids: new Set<number>() };
+    let signs: string[] | null = [];
+    // A look every two seconds.
+    const looks = async (seconds: number) => {
+      let open: string[] = [];
+      for (let s = 0; s < seconds; s += 2) {
+        vi.setSystemTime(Date.now() + 2_000);
+        signs = await geminiOpenSigns([acc], home, null, opts);
+        open = [...(await geminiOpenElsewhereIds(acc, home, ['one', 'two'], { ...opts, look: true }))];
+      }
+      return open;
+    };
+    const runs = (name: string) => fs.writeFileSync(`${pgrepCommand}.says`, `${child.pid} ${name}\n`);
+    const holds = (id: string) => fs.writeFileSync(`${lsofCommand}.says`, `p${child.pid}\0\nf9\0n${lock(id)}\0\n`);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const child = spawn('sleep', ['60']);
+    try {
+      expect(await looks(60)).toEqual([]);
+      expect(lsofs()).toBe(1);
+
+      // A program with another name that could hold one, and does so without a change of any file.
+      runs('Language_server_macos_arm');
+      await looks(2);
+      expect(signs).not.toContain(String(child.pid)); // it is no agy: nothing for the finder
+      holds('one');
+      expect(await looks(16)).toEqual(['one']);
+
+      // An agy that starts brings a question at once.
+      fs.writeFileSync(`${lsofCommand}.says`, '');
+      fs.writeFileSync(`${pgrepCommand}.says`, '');
+      await looks(60);
+      const before = lsofs();
+      runs('agy');
+      holds('two');
+      expect(await looks(2)).toEqual(['two']);
+      expect(signs).toContain(String(child.pid));
+      expect(lsofs()).toBe(before + 1);
+
+      // Before a turn it is always asked anew.
+      for (let i = 0; i < 2; i++) await geminiOpenElsewhereIds(acc, home, ['two'], opts);
+      expect(lsofs()).toBe(before + 3);
+
+      // agy under another name on disk, and the real pgrep.
+      runs('agy-of-a-very-long-name');
+      expect(await geminiOpenSigns([acc], home, '/bin/agy-of-a-very-long-name', opts)).toContain(String(child.pid));
+      expect(await geminiOpenSigns([acc], home, '/bin/sleep', { ownPids: new Set() })).toContain(String(child.pid));
+    } finally {
+      vi.useRealTimers();
+      child.kill('SIGKILL');
     }
   });
 
