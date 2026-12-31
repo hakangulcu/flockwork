@@ -2,7 +2,7 @@
 // what is kept. The repository and its remote are real ones on this Mac; the chats and the model are fakes.
 import { appendFileSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { LoneAnswer, LoneQuestion } from '../../src/engine/adapters/types.js';
 import { DONE_QUESTIONS, DONE_SYSTEM } from '../../src/engine/unheard-ways.js';
 import type { BranchLook, Task, TranscriptItem, WindowCommandBody } from '../../src/shared/protocol.js';
@@ -559,18 +559,6 @@ it('asks git for nothing while it is switched off, for little while a branch wai
   shift += 61_000;
   its.turn();
   await h.waitFor(() => looks()[0]!.branch === 'once-more' && looks()[0]!.state === 'looked', 'its look');
-
-  // A chat asks for a round when it comes to rest and when it goes, not with all that it says at rest.
-  await h.waitFor(() => !its['timer'] && !its['busy'], 'rest');
-  const [asks, chatId] = [vi.spyOn(its as unknown as { soon(id: string): void }, 'soon'), h.chat('Lead').id];
-  const events = h.events.length;
-  h.engine['saveChat'](h.engine['chats'].get(chatId)!);
-  expect(h.events.slice(events)).toMatchObject([{ type: 'chat', chat: { id: chatId } }]);
-  expect(asks).not.toHaveBeenCalled();
-  await turn((ctx) => says(ctx, 'Done.'), 'Go on');
-  await h.waitFor(() => asks.mock.calls.length === 1, 'the end of its turn');
-  await h.cmd({ type: 'remove_chat', chatId });
-  expect(asks).toHaveBeenCalledTimes(2);
 });
 
 it('says when a branch with a finding came into the base, as git here has it, and can still look at one that was merged before', async () => {

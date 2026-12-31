@@ -158,7 +158,6 @@ export class BranchLooks {
   private readonly ends = new Map<Id, { upTo: number; waits: number | null }>();
   private readonly mergesAt = new Map<Id, string>(); // where the base stood when git said last that it has not the commit of this look
   private readonly rested = new Set<Id>(); // projects of which a chat came to rest since git was asked
-  private readonly rests = new Map<Id, string>(); // by chat: since which turn and where it rests; '': it does not
   private shutFor: string | null = null; // as the log has it
   private readonly said = new Set<string>(); // in the log
   private readonly stop = new AbortController();
@@ -206,16 +205,10 @@ export class BranchLooks {
 
   // Every event of the engine comes by here: no disk, and no git.
   saw(event: EngineEvent): void {
-    if (event.type !== 'chat') return;
-    const { id, state, projectId, taskId, lastTurnAt, leftAt, removedAt } = event.chat;
-    const now = RESTS.includes(state) ? [projectId, taskId, lastTurnAt, leftAt, removedAt].join(' ') : '';
-    const was = this.rests.get(id);
-    this.rests.set(id, now);
-    // One that rests already can say a lot, and each round asks git. The round of every minute sees what else there is.
-    if (!now || now === was) return;
-    for (const w of this.waiting.get(projectId)?.values() ?? []) w.later = 0;
-    this.rested.add(projectId);
-    this.soon(projectId);
+    if (event.type !== 'chat' || !RESTS.includes(event.chat.state)) return;
+    for (const w of this.waiting.get(event.chat.projectId)?.values() ?? []) w.later = 0;
+    this.rested.add(event.chat.projectId);
+    this.soon(event.chat.projectId);
   }
 
   // Every minute, and when Night mode, a rule or the switch changed.
