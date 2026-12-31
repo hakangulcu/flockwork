@@ -9522,12 +9522,13 @@ export class Engine {
     for (const its of this.takenSessions()) if (its === sessionId) return true;
     return false;
   }
-  private *takenSessions(): Generator<string> {
+  private *takenSessions(): Generator<string | null> {
     for (const chats of [this.chats, this.removed]) {
       for (const c of chats.values()) {
         if (c.found && (!this.removed.has(c.id) || this.hasLeft(c))) continue;
         const source = c.sessionId || c.removedAt ? undefined : this.store.handoff(c.id)?.fork?.sourceSessionId;
-        for (const id of [c.sessionId, c.importedFrom?.sessionId, source]) if (id) yield id;
+        yield c.sessionId; // null too: a found chat that has none does not stay beside one of the app that has none yet
+        for (const id of [c.importedFrom?.sessionId, source]) if (id) yield id;
       }
     }
   }
