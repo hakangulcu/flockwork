@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { breatheTogether } from './breath';
 import { widthsOf } from './widths';
 import { WorkRow } from './work';
 
@@ -10,6 +11,22 @@ describe('a row for each piece of work', () => {
     expect(html).toMatch(/aria-label="Failed"/);
     expect(html.replace(/<[^>]+>/g, '|').split('|').filter(Boolean)).toEqual(['Nightly import', 'web-shop', 'Failed 11:58 AM', 'The connection was lost.', 'Work']);
     expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<button/); // no button in a button
+  });
+});
+
+describe('the dots of who works', () => {
+  it('breathe together whenever they came, and leave every other movement its own start', () => {
+    const page = new EventTarget();
+    breatheTogether(page as Document);
+    const comes = (animationName: string, startTime: number) => {
+      const movement = { animationName, startTime };
+      const target = { getAnimations: () => [movement] };
+      page.dispatchEvent(Object.defineProperty(Object.assign(new Event('animationstart'), { animationName }), 'target', { value: target }));
+      return movement;
+    };
+    const [ring, later, chat, side] = [comes('cw-breathes', 1200), comes('cw-breathes', 3710), comes('k-on', 9050), comes('side-in', 9100)];
+    expect(new Set([ring, later, chat].map((m) => m.startTime)).size).toBe(1);
+    expect(side.startTime).toBe(9100);
   });
 });
 

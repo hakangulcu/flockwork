@@ -41,7 +41,7 @@
 .k-line .k-one{display:inline-block;max-width:100%;vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover b{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
 .k-line>i svg.ic,.k-fold svg.ic{width:10px;height:10px;color:var(--c-ink3);transition:transform .12s ease-out}[aria-expanded=true]>i svg.ic,.k-fold[aria-expanded=true] svg.ic{transform:rotate(90deg)}
-.k-line u,.k-now>i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px;animation:k-on 2.4s ease-in-out infinite}@keyframes k-on{50%{opacity:.35}}
+.k-line u,.k-now>i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px;animation:k-on 2.4s var(--c-breath) infinite}@keyframes k-on{50%{opacity:.35}}
 .k-in{margin:2px 0 4px 7px;padding-left:18px;border-left:1px solid var(--c-line)}.k-in.last{margin-bottom:14px}.s-chat .k-in>.md{padding:4px 0 6px;font:var(--c-words);color:var(--c-ink1)}
 .s-chat .k-in .detail .lbl{font:var(--c-small)}.s-chat pre.out,.s-chat .diff{border:1px solid var(--c-line);background:var(--k-code)}.s-chat .tl .ui-sign.done{color:var(--c-ink3)}
 /* an order that is over */
