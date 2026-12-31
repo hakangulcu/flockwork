@@ -88,16 +88,16 @@ export function writeSettings(dir: string, url: string, secret: string, ownStatu
   const post = (to: string) =>
     `/usr/bin/curl -K ${quoted(file(`${to}.curl`, `url = "${url}/${to}"\nheader = "Authorization: Bearer ${secret}"\ndata-binary = "@-"\nnoproxy = "*"\nsilent\noutput = "/dev/null"\nmax-time = 5\n`))}`;
   const hook = { type: 'http', url: `${url}/hook`, headers: { Authorization: `Bearer ${secret}` } };
-  // The CLI has one status line: this one passes its data on and shows what the user's own prints.
-  const line = file(
-    'status.sh',
-    [`data=$(cat)`, `printf '%s' "$data" | ${post('status')} &`, ownStatusLine ? `printf '%s' "$data" | { ${ownStatusLine.command}\n}` : '', 'wait', ''].join('\n'),
-  );
+  // The CLI has one status line, and runs it again and again while the chat works. When the user has one of their own, this one passes
+  // its data on and shows what theirs prints. Else it is the one program that passes the data on, without a shell and its helpers.
+  const line = ownStatusLine
+    ? `/bin/sh ${quoted(file('status.sh', [`data=$(cat)`, `printf '%s' "$data" | ${post('status')} &`, `printf '%s' "$data" | { ${ownStatusLine.command}\n}`, 'wait', ''].join('\n')))}`
+    : post('status');
   const settings = {
     // At the account's limit the CLI would go on by itself when it resets: in the app only the user starts work again.
     autoContinueAtUsageLimit: false,
     ...(noAuto ? { disableAutoMode: 'disable', permissions: { disableBypassPermissionsMode: 'disable' } } : {}),
-    statusLine: { ...(ownStatusLine ?? { type: 'command' }), command: `/bin/sh ${quoted(line)}` },
+    statusLine: { ...(ownStatusLine ?? { type: 'command' }), command: line },
     hooks: {
       SessionStart: [{ hooks: [{ type: 'command', command: post('hook') }] }], // the CLI runs no http hook this early
       ...Object.fromEntries(EVENTS.map((e) => [e, [{ hooks: [hook] }]])),
