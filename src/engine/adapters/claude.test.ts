@@ -1452,7 +1452,7 @@ describe('claude adapter', () => {
       models: { fable: { usedPct: 3, resetsAt: expect.stringMatching(/^\d{4}-12-22T20:00:00\.000Z$/) } },
     });
     const start = records().find((r) => r.kind === 'start');
-    expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence']);
+    expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence', '--safe-mode', '--strict-mcp-config', '--no-chrome']);
     const usage = records().find((r) => r.kind === 'usage');
     expect(usage.stdin.trim()).toBe('/usage');
 
@@ -1482,6 +1482,30 @@ describe('claude adapter', () => {
     });
     expect(parseClaudeUsageJson(JSON.stringify({ result: 'Not signed in. Run /login.' }), dec29)).toBeNull();
     expect(parseClaudeUsageJson(JSON.stringify({ result: 'Unknown command: /usage' }), dec29)).toBe('unsupported');
+  });
+
+  it('reads the limits without the transcripts and without what the user added to the CLI, the plain way where that says nothing, and starts one CLI for each reading', async () => {
+    const says = (result: string) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result });
+    const usageStdout = says('Current session: 4% used\nCurrent week (all models): 49% used');
+    const runs = async (scenario: Record<string, unknown>, ids = ['one', 'one', 'one']) => {
+      const { adapter, records, home } = setup(scenario);
+      const configDir = path.join(home, '.claude');
+      fs.mkdirSync(path.join(configDir, 'projects', 'shop'), { recursive: true });
+      const used = [];
+      for (const id of ids) used.push(await adapter.readLimits!({ ...account('claude'), id, configDir }).then((r) => (r && r !== 'unsupported' ? r.weekly?.usedPct : r)));
+      const all = records();
+      const [safe, transcripts] = [all.filter((r) => r.kind === 'start').map((r) => r.args.includes('--safe-mode')), all.filter((r) => r.kind === 'usage').map((r) => r.transcripts)];
+      expect(transcripts).toEqual(safe.map((s) => (s ? 0 : 1)));
+      return { used, safe };
+    };
+    expect(await runs({ usageStdout })).toEqual({ used: [49, 49, 49], safe: [true, true, true] });
+    // A CLI that cannot do it is asked the plain way at once, and from then on.
+    expect(await runs({ usageStdout, usageUnknown: '--safe-mode' })).toEqual({ used: [49, 49, 49], safe: [true, false, false, false] });
+    expect(await runs({ usageStdout, usageSafe: says('Unknown command: /usage') })).toEqual({ used: [49, 49, 49], safe: [true, false, false, false] });
+    // One that says nothing: the plain way the next time. Only when that knew more twice it stays with it, for this account alone.
+    const twice = ['one', 'one', 'one', 'one', 'one', 'other'];
+    expect(await runs({ usageStdout, usageSafe: says('Something else.') }, twice)).toEqual({ used: [null, 49, null, 49, 49, null], safe: [true, false, true, false, false, true] });
+    expect(await runs({ usageStdout: says('Not signed in. Run /login.') })).toEqual({ used: [null, null, null], safe: [true, false, true] });
   });
 
   it('distinguishes single-model limits from whole-account limits in plain mode and shows the limit sentence once', async () => {

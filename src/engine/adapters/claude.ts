@@ -42,7 +42,7 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
-import { UNSUPPORTED_CLAUDE_USAGE, isClaudeThrottle, parseClaudeLimit, parseClaudeUsageJson, parseLoneAnswer } from './claude-usage.js';
+import { NO_SANDBOX, UNKNOWN_SWITCH, UNSUPPORTED_CLAUDE_USAGE, isClaudeThrottle, parseClaudeLimit, parseClaudeUsageJson, parseLoneAnswer, withoutTranscripts } from './claude-usage.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, removeDir, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { watchGroup } from './own-group.js';
 import { loadPty } from './pty-screen.js';
@@ -100,6 +100,9 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   const hooks = new HookServer();
   // The slash commands of a folder, for the map's "/" menu: a CLI with a screen does not list them, so one without is asked.
   const commandLists = new Map<string, Promise<SlashCommand[]>>();
+  // The accounts whose limits are asked the plain way: next, since the light way said nothing, and for good. missed: how often in a row
+  // the plain way knew what the light one did not say.
+  const asks = new Map<string, { plain: boolean; next: boolean; missed: number }>();
 
   const configRootOf = (account: Account) => claudeConfigRoot(account, home);
 
@@ -283,20 +286,38 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       const command = findCommand();
       if (!command) return null;
       const env = claudeEnv(account, home);
-      return withEmptyDir(async (dir) => {
-        try {
-          const out = await runCommand(
-            command,
-            [...commandArgs, '-p', '--output-format', 'json', '--tools', '', '--no-session-persistence'],
-            { cwd: dir, env, timeoutMs: opts?.timeoutMs ?? 15_000, signal: opts?.signal, input: '/usage\n' },
-          );
-          return parseClaudeUsageJson(out);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          if (!opts?.signal?.aborted && UNSUPPORTED_CLAUDE_USAGE.test(message)) return 'unsupported';
-          return null;
+      const ask = (light: boolean) =>
+        withEmptyDir(async (dir): Promise<LimitsRead | 'refused'> => {
+          const args = [...commandArgs, '-p', '--output-format', 'json', '--tools', '', '--no-session-persistence'];
+          const [run, runArgs] = light ? withoutTranscripts(path.join(claudeConfigRoot(account, home), 'projects'), command, [...args, '--safe-mode', '--strict-mcp-config', '--no-chrome']) : [command, args];
+          try {
+            const read = parseClaudeUsageJson(await runCommand(run, runArgs, { cwd: dir, env, timeoutMs: opts?.timeoutMs ?? 15_000, signal: opts?.signal, input: '/usage\n' }));
+            return light && read === 'unsupported' ? 'refused' : read;
+          } catch (error) {
+            if (opts?.signal?.aborted) return null;
+            const message = error instanceof Error ? error.message : String(error);
+            const said = message.slice(message.indexOf(' failed: ')); // before that stands how it was called
+            if (light && (UNKNOWN_SWITCH.test(said) || UNSUPPORTED_CLAUDE_USAGE.test(said) || NO_SANDBOX.test(said))) return 'refused';
+            return UNSUPPORTED_CLAUDE_USAGE.test(message) ? 'unsupported' : null;
+          }
+        });
+      const way = asks.get(account.id) ?? { plain: false, next: false, missed: 0 };
+      asks.set(account.id, way);
+      if (!way.plain && !way.next) {
+        const read = await ask(true);
+        if (read !== 'refused') {
+          if (read) way.missed = 0;
+          else way.next = !opts?.signal?.aborted;
+          return read;
         }
-      });
+        way.plain = true;
+      }
+      const read = await ask(false);
+      if (read === 'refused') return null;
+      // Once can be a network that was away for a moment.
+      if (way.next && read && read !== 'unsupported') way.plain = ++way.missed > 1;
+      way.next = false;
+      return read;
     },
 
     async askAlone(account, { model, effort, system, text }, opts): Promise<LoneAnswer> {

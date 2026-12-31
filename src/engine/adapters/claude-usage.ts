@@ -2,13 +2,22 @@
 // Never keeps or logs any advice text from `result`: it describes the user's work.
 
 import type { LimitWindow } from '../../shared/protocol.js';
+import { realPath } from './common.js';
 import type { LimitsRead, LoneAnswer, LoneUsage } from './types.js';
 
 export const UNSUPPORTED_CLAUDE_USAGE =
   /unknown\s+(?:slash\s+)?(?:command|skill)[:\s]+["'`]?\/?usage\b|command\s+not\s+found[:\s]+["'`]?\/?usage\b|unknown\s+(?:option|flag)\s+['"`]?(?:--tools|--no-session-persistence|--output-format)\b/i;
 
-const UNKNOWN_SWITCH = /\bunknown\s+(?:option|flag|argument)\b|^error: (?:option|argument)\b/im;
+export const UNKNOWN_SWITCH = /\bunknown\s+(?:option|flag|argument)\b|^error: (?:option|argument)\b/im;
+export const NO_SANDBOX = /sandbox_apply|sandbox-exec: |sandbox-exec ENOENT/;
 const LIMIT_REACHED = /\b(?:hit|reached) your\b.*\blimit\b|\blimit reached\b/i;
+
+// Before it says the limits the CLI reads the transcripts of the last seven days, to tell what they were used for: seconds of CPU and
+// gigabytes for somebody with many chats, for a paragraph that nobody reads here. So this one run cannot open them; it leaves the
+// paragraph out then. Nor does it start the plugins, hooks and MCP servers of the user, which have no part in the answer.
+export function withoutTranscripts(folder: string, command: string, args: readonly string[]): [command: string, args: string[]] {
+  return ['/usr/bin/sandbox-exec', ['-p', `(version 1)(allow default)(deny file-read* (subpath ${JSON.stringify(realPath(folder))}))`, command, ...args]];
+}
 
 const SESSION_LINE = /^\s*Current session:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;
 // Matches "Current week (all models):" or bare "Current week:".
