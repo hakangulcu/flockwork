@@ -108,7 +108,7 @@ if (!fs.existsSync(INDEX)) {
   console.error('Run "npm run build" first.');
   process.exit(1);
 }
-const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-pictures-'));
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-pictures-'));
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('lang', 'en-GB'); // one kind of clock in all of them, and in the film
 app.dock?.hide();
