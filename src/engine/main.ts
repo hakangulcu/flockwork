@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { setFlagsFromString } from 'node:v8';
 import { openLog } from '../main/log.js';
 import { appError, oneLine } from '../shared/clean.js';
 import { IN_CHAT, dataDirOf } from '../shared/orch.js';
@@ -21,6 +22,15 @@ import { macPrograms } from './open-in.js';
 import { parseOrigins, startServer } from './server.js';
 import { addShellPath } from './shell.js';
 import { Store } from './store.js';
+
+// The heap may double before V8 looks through all of it again. By itself V8 lets the heap of a quiet process grow by a tenth:
+// that was a full look every few seconds. Set here, as an engine whose command line has a flag that its V8 does not know
+// ends at once; here V8 only says so on stderr.
+try {
+  setFlagsFromString('--heap-growing-percent=100');
+} catch {
+  // it runs as V8 likes it
+}
 
 let writeLog: ((line: string) => void) | null = null; // the log file itself, once the app that wrote it is gone
 const log = (line: string): void => {
