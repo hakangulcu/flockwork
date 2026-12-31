@@ -4,13 +4,13 @@
 .cw-row p{margin:0}
 
 /* its sign. At work: a white dot; in a row (work.tsx) in the colour of the model that works, in a ring that breathes. The ring changes nothing
-   but its opacity, and stands under "Reduce motion" (look.css) */
+   but its opacity, in steps (breath.css), and stands under "Reduce motion" (look.css) */
 .cw-sign{display:block;margin-top:5px;color:var(--c-ink);fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .cw-sign[data-is=asks]{margin-top:4px;color:var(--c-waits);fill:currentColor;stroke-width:1}
 .cw-sign[data-is=failed]{color:var(--c-failed)}
 .cw-sign[data-is=works]{position:relative;width:8px;height:8px;margin:7px 2.5px 0;border-radius:50%;background:currentColor;color:var(--c-ink)}
 .cw-sign[data-by=claude]{color:var(--c-claude)}.cw-sign[data-by=gemini]{color:var(--c-gemini)}.cw-sign[data-by=codex]{color:var(--c-codex)}
-.cw-sign[data-by]::after{content:"";position:absolute;inset:-3.5px;border-radius:50%;background:currentColor;opacity:.28;animation:cw-breathes 2.4s ease-in-out infinite}
+.cw-sign[data-by]::after{content:"";position:absolute;inset:-3.5px;border-radius:50%;background:currentColor;opacity:.28;animation:cw-breathes 2.4s var(--c-breath) infinite}
 @keyframes cw-breathes{50%{opacity:.1}}
 .cw-sign[data-is=ended]{margin-top:0;color:var(--c-waits);font:600 15px/22px var(--c-font);font-style:normal;text-align:center}
 .cw-sign[data-is=stopped]{color:var(--c-ink2)}

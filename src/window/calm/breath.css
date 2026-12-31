@@ -1,0 +1,3 @@
+/* How a dot of who works breathes: half a breath, eased in and out, in 12 equal steps that stand where the curve passes between two of them.
+   A curve without steps asks for a new picture of the window 60 times a second, all day; these ask for 10, for all dots together (breath.ts). */
+:root{--c-breath:linear(0,0 14.4%,.083 14.4%,.083 24.6%,.167 24.6%,.167 31.6%,.25 31.6%,.25 37.4%,.333 37.4%,.333 42.6%,.417 42.6%,.417 47.6%,.5 47.6%,.5 52.4%,.583 52.4%,.583 57.4%,.667 57.4%,.667 62.6%,.75 62.6%,.75 68.4%,.833 68.4%,.833 75.4%,.917 75.4%,.917 85.6%,1 85.6%,1)}
