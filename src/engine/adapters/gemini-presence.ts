@@ -10,20 +10,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/protocol.js';
-import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, pidsNamed, realPath, runsPrint, type Process } from './common.js';
+import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, processesLike, realPath, runsPrint, type Process } from './common.js';
 import { geminiBrainDir, geminiCliDir, geminiConversationsDir } from './gemini-common.js';
 import { geminiSubagentIds, logOf } from './gemini-log.js';
 import type { OpenSession } from './types.js';
 
 export const GEMINI_RECENT_WRITE_MS = 60_000;
 const LSOF_MAX_EXPLICIT = 64;
-const KNOWN_MS = 15_000; // a look asks lsof again after this, whatever the files say
+const KNOWN_MS = 15_000; // a look asks lsof again after this, whatever the files say: a running agy can turn to an old conversation
+const NOBODY_MS = 5 * 60_000; // and after this while nothing runs outside the app that could hold one
+const LIST_IS_NEW_MS = 5_000; // the finder looks for those every one to two seconds, unless the user switched it off
 
 // Process ids of `agy` instances started by this app: they are not "open elsewhere".
 export const ownGeminiPids = new Set<number>();
 
 export interface GeminiPresenceOptions {
   lsofCommand?: string;
+  pgrepCommand?: string;
   timeoutMs?: number;
   now?: () => number;
   recentWriteMs?: number;
@@ -34,7 +37,15 @@ export interface GeminiPresenceOptions {
 }
 
 // What lsof said last, by lock file. One call costs about 0.15 s of CPU, the stats next to nothing.
-const known = new Map<string, { sign: string; pid: number | null; at: number }>();
+const known = new Map<string, { sign: string; pid: number | null; at: number; starts: number }>();
+// The processes that may hold a session, as pgrep found them last (geminiOpenSigns), and how many were new among them until
+// now, without the app's.
+const holders = { pids: [] as number[], starts: 0, at: 0 };
+
+const within = (at: number, ms: number): boolean => Math.abs(Date.now() - at) <= ms; // also when the clock was set back
+
+// Does none of them run outside the app now?
+const noneRuns = (own: ReadonlySet<number>): boolean => within(holders.at, LIST_IS_NEW_MS) && !holders.pids.some((pid) => !own.has(pid) && isPidAlive(pid));
 
 async function signOf(files: string[]): Promise<string> {
   const stats = await Promise.all(files.map((f) => fs.promises.stat(f).catch(() => null)));
@@ -59,16 +70,16 @@ function filesOf(account: Pick<Account, 'configDir'>, realHome: string, sessionI
 // opened that session or went on with it, the answer stays the same. Without the database: any agy of the account, also one
 // that the app asks for the limits, writes pages of one that is new in the folder.
 export function geminiFilesSign(account: Pick<Account, 'configDir'>, realHome: string, sessionId: string): string {
-  return [path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`), ...logsOf(account, realHome, sessionId)]
-    .map((f) => {
-      try {
-        const st = fs.statSync(f);
-        return `${st.size}:${st.mtimeMs}`;
-      } catch {
-        return '-';
-      }
-    })
-    .join(' ');
+  return [path.join(geminiPresenceDir(account, realHome), `${sessionId}.lock`), ...logsOf(account, realHome, sessionId)].map(signNow).join(' ');
+}
+
+function signNow(file: string): string {
+  try {
+    const st = fs.statSync(file);
+    return `${st.size}:${st.mtimeMs}`;
+  } catch {
+    return '-';
+  }
 }
 
 const isValidSessionId = (id: string): boolean =>
@@ -106,11 +117,12 @@ export async function geminiOpenElsewhereIds(
   sessionIds: readonly string[],
   opts: GeminiPresenceOptions = {},
 ): Promise<Set<string>> {
-  const unique = [...new Set(sessionIds.filter(isValidSessionId))];
+  const presenceDir = geminiPresenceDir(account, realHome);
   const open = new Set<string>();
+  const unique = [...new Set(sessionIds.filter(isValidSessionId))];
   if (!unique.length) return open;
 
-  const presenceDir = geminiPresenceDir(account, realHome);
+  const folder = signNow(presenceDir); // whoever opens a session for the first time makes its lock file there
   const checks = await Promise.all(
     unique.map(async (sessionId) => {
       const lockPath = path.join(presenceDir, `${sessionId}.lock`);
@@ -123,17 +135,19 @@ export async function geminiOpenElsewhereIds(
   const fallbackIds = checks.filter((c) => c.lockPath === null).map((c) => c.sessionId);
 
   const signs = new Map<string, string>(); // taken before lsof looks: what changes after it counts for the next look
-  await Promise.all(withLock.map(async (c) => signs.set(c.realLockPath, await signOf([c.lockPath, ...filesOf(account, realHome, c.sessionId)]))));
-  if (opts.look) {
-    withLock = withLock.filter((c) => {
-      const k = known.get(c.realLockPath);
-      if (!k || Date.now() - k.at > KNOWN_MS) return true;
-      if (k.pid !== null && isPidAlive(k.pid)) {
-        open.add(c.sessionId);
-        return false;
-      }
-      return k.pid !== null || k.sign !== signs.get(c.realLockPath);
-    });
+  await Promise.all(withLock.map(async (c) => signs.set(c.realLockPath, `${folder} ${await signOf([c.lockPath, ...filesOf(account, realHome, c.sessionId)])}`)));
+  const own = opts.ownPids ?? ownGeminiPids;
+  const isKnown = ({ realLockPath }: { realLockPath: string }): boolean => {
+    const k = known.get(realLockPath);
+    if (!k) return false;
+    if (k.pid !== null) return within(k.at, KNOWN_MS) && isPidAlive(k.pid);
+    return k.sign === signs.get(realLockPath) && k.starts === holders.starts && within(k.at, noneRuns(own) ? NOBODY_MS : KNOWN_MS);
+  };
+  // One call costs the same for one file as for all: when one is to be asked about, all are, so that they stay together.
+  const answered = opts.look ? withLock.filter(isKnown) : [];
+  if (answered.length === withLock.length) {
+    for (const c of answered) if (known.get(c.realLockPath)!.pid !== null) open.add(c.sessionId);
+    withLock = [];
   }
 
   if (withLock.length > 0) {
@@ -141,15 +155,19 @@ export async function geminiOpenElsewhereIds(
       withLock.length <= LSOF_MAX_EXPLICIT
         ? ({ kind: 'files', files: withLock.map((c) => c.lockPath) } as const)
         : ({ kind: 'dir', dir: presenceDir } as const);
-    const held = await checkOpenFilesWithLsof(target, { ...opts, ownPids: opts.ownPids ?? ownGeminiPids });
+    const { starts } = holders;
+    const held = await checkOpenFilesWithLsof(target, { ...opts, ownPids: own });
     if (held !== null) {
       for (const c of withLock) {
         const pid = held.get(c.realLockPath) ?? null;
-        known.set(c.realLockPath, { sign: signs.get(c.realLockPath)!, pid, at: Date.now() });
+        known.set(c.realLockPath, { sign: signs.get(c.realLockPath)!, pid, at: Date.now(), starts });
         if (pid !== null) open.add(c.sessionId);
       }
     } else {
-      for (const c of withLock) fallbackIds.push(c.sessionId);
+      for (const c of withLock) {
+        if (!answered.includes(c)) fallbackIds.push(c.sessionId);
+        else if (known.get(c.realLockPath)!.pid !== null) open.add(c.sessionId);
+      }
     }
   }
 
@@ -219,13 +237,22 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
   });
 }
 
+// What else may hold a session of agy: its app and what belongs to that, whatever the name begins or ends with.
+const OTHER_HOLDERS = 'antigravity|gemini|language_server';
+const PRINTED = 15; // pgrep prints so much of a name
+
 // The processes with the name of agy, or of the file that it is a link to, and the folders where a conversation that is
 // opened for the first time leaves a file. pgrep takes a twentieth of what a ps of all processes takes.
 export async function geminiOpenSigns(accounts: readonly Account[], realHome: string, cli: string | null, opts: GeminiPresenceOptions = {}): Promise<string[] | null> {
   const own = opts.ownPids ?? ownGeminiPids;
-  const names = [...new Set(['agy', ...(cli ? [path.basename(realPath(cli))] : [])])].map((n) => n.slice(0, 16).replace(/[^\w-]/g, '\\$&'));
-  const [pids, folders] = await Promise.all([pidsNamed(names.join('|')), signOf(accounts.map((a) => geminiPresenceDir(a, realHome)))]);
-  return pids && [...pids.filter((pid) => !own.has(pid)).map(String), `presence ${folders}`];
+  // Some versions of macOS know the first 16 characters of a name, others all of it.
+  const names = [...new Set(['agy', ...(cli ? [path.basename(realPath(cli))] : [])].flatMap((n) => [n, n.slice(0, 16)]))];
+  const pattern = `^(${names.map((n) => n.replace(/[^\w-]/g, '\\$&')).join('|')})$|${OTHER_HOLDERS}`;
+  const [found, folders] = await Promise.all([processesLike(pattern, opts.pgrepCommand), signOf(accounts.map((a) => geminiPresenceDir(a, realHome)))]);
+  if (!found) return null;
+  const outside = found.filter((p) => !own.has(p.pid));
+  Object.assign(holders, { pids: outside.map((p) => p.pid), starts: holders.starts + outside.filter((p) => !holders.pids.includes(p.pid)).length, at: Date.now() });
+  return [...outside.filter((p) => names.some((n) => n.slice(0, PRINTED) === p.name.slice(0, PRINTED))).map((p) => String(p.pid)), `presence ${folders}`];
 }
 
 // When the process began that holds this conversation open (ms). Null: not known.

@@ -163,9 +163,9 @@ export async function claudeOutsideStatus(sessionId: string): Promise<OutsideSta
   const file = recordOf.get(sessionId)?.file;
   if (!file) return null;
   try {
-    const [text, { mtimeMs }] = await Promise.all([fs.promises.readFile(file, 'utf8'), fs.promises.stat(file)]);
-    const r = JSON.parse(text) as Json;
-    if (r.sessionId !== sessionId) return null;
+    const read = await readRecord(path.dirname(file), path.basename(file));
+    if (read?.record.sessionId !== sessionId) return null;
+    const { record: r, mtimeMs } = read;
     const said = r.statusUpdatedAt ?? r.updatedAt;
     const at = typeof said === 'number' ? said : Date.parse(String(said));
     const state = r.waitingFor || r.status === 'waiting' ? 'waiting' : r.status;
@@ -238,9 +238,28 @@ const LOOK_SHARED_MS = 500;
 const lastRead = new Map<string, { at: number; records: Promise<Json[]> }>(); // by folder
 const nextRead = new Map<string, Promise<Json[]>>(); // by folder: one that has not begun yet
 
+const REAL_MS = 60_000;
+const realFolders = new Map<string, { ino: number; at: number; real: string }>();
+
+// The folder that this one is or links to, for the regular looks: asked again after a minute, or when another folder or link
+// stands there.
+async function lookedFolder(dir: string): Promise<string | null> {
+  let ino: number;
+  try {
+    ino = fs.lstatSync(dir).ino;
+  } catch {
+    return null;
+  }
+  const before = realFolders.get(dir);
+  if (before?.ino === ino && Math.abs(Date.now() - before.at) < REAL_MS) return before.real;
+  const real = await fs.promises.realpath(dir).catch(() => null);
+  if (real) realFolders.set(dir, { ino, at: Date.now(), real });
+  return real;
+}
+
 // The records in these folders, each folder once however many accounts link to it. shared: one read for all looks of a moment.
 async function sessionRecords(dirs: string[], shared: boolean): Promise<Json[]> {
-  const real = await Promise.all(dirs.map((d) => fs.promises.realpath(d).catch(() => null)));
+  const real = await Promise.all(dirs.map((d) => (shared ? lookedFolder(d) : fs.promises.realpath(d).catch(() => null))));
   const lists = await Promise.all(
     [...new Set(real)].map((dir) => {
       if (!dir) return [];
@@ -270,23 +289,30 @@ function freshRecords(dir: string): Promise<Json[]> {
 // By folder and name: a quiet CLI does not write its record, and there is one for each at every look.
 const readBefore = new Map<string, Map<string, { sign: string; record: Json }>>();
 
+// Null: it is gone, could not be read, or is half written.
+async function readRecord(dir: string, name: string, before = readBefore.get(dir)): Promise<{ sign: string; record: Json; mtimeMs: number } | null> {
+  const file = path.join(dir, name);
+  const st = await fs.promises.stat(file).catch(() => null);
+  if (!st) return null;
+  const sign = `${st.ino} ${st.size} ${st.mtimeMs}`;
+  const one = before?.get(name);
+  const record = one?.sign === sign ? one.record : await fs.promises.readFile(file, 'utf8').then((t) => JSON.parse(t) as Json).catch(() => null);
+  return record && { sign, record, mtimeMs: st.mtimeMs };
+}
+
 async function readRecords(dir: string): Promise<Json[]> {
   const names = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith('.json'));
   const before = readBefore.get(dir);
   const now: NonNullable<typeof before> = new Map();
-  readBefore.set(dir, now);
   const records = await Promise.all(
     names.map(async (name) => {
-      const file = path.join(dir, name);
-      const st = await fs.promises.stat(file).catch(() => null);
-      if (!st) return null;
-      const sign = `${st.ino} ${st.size} ${st.mtimeMs}`;
-      const one = before?.get(name);
-      const r = one?.sign === sign ? one.record : await fs.promises.readFile(file, 'utf8').then((t) => JSON.parse(t) as Json).catch(() => null);
-      if (r) now.set(name, { sign, record: r }); // not when it could not be read, or is half written
-      return r && typeof r.sessionId === 'string' && typeof r.pid === 'number' ? { ...r, file } : null;
+      const read = await readRecord(dir, name, before);
+      if (read) now.set(name, { sign: read.sign, record: read.record });
+      const r = read?.record;
+      return r && typeof r.sessionId === 'string' && typeof r.pid === 'number' ? { ...r, file: path.join(dir, name) } : null;
     }),
   );
+  readBefore.set(dir, now);
   return records.filter((r) => r !== null);
 }
 

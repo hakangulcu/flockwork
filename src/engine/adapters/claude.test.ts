@@ -1025,6 +1025,29 @@ describe('claude adapter', () => {
     expect(await adapter.outsideStatus!('named')).toEqual({ state: 'shell', at: 1_766_000_000_000 });
     says({ status: 'idle', statusUpdatedAt: 1_766_000_005_000 });
     expect(await adapter.outsideStatus!('named')).toEqual({ state: 'idle', at: 1_766_000_005_000 });
+    // The regular looks read each record once and ask once where the folder is, until another one stands in its place.
+    const named = () => adapter.openElsewhereIds!(account('claude'), ['named'], { look: true });
+    const [reads, folders] = [vi.spyOn(fs.promises, 'readFile'), vi.spyOn(fs.promises, 'realpath')];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let i = 0; i < 10; i++) {
+        vi.setSystemTime(Date.now() + 2_000);
+        expect([...(await named())]).toEqual(['named']);
+        expect(await adapter.outsideStatus!('named')).toMatchObject({ state: 'idle' });
+      }
+      expect([reads.mock.calls.filter(([f]) => String(f).endsWith('1.json')).length, folders.mock.calls.length]).toEqual([1, 2]);
+      fs.renameSync(sessions, `${sessions}-old`);
+      fs.mkdirSync(`${sessions}-new`);
+      fs.symlinkSync(`${sessions}-new`, sessions);
+      vi.setSystemTime(Date.now() + 2_000);
+      expect([...(await named())]).toEqual([]);
+      fs.rmSync(sessions);
+      fs.renameSync(`${sessions}-old`, sessions);
+    } finally {
+      vi.useRealTimers();
+      reads.mockRestore();
+      folders.mockRestore();
+    }
     expect(byId.named).toMatchObject({ accountId: 'claude-account', cwd: '/tmp/a', title: 'My title', model: 'claude-sonnet-5-5', openElsewhere: true });
     expect(byId.untitled!.title).toBe(long.slice(0, 79) + '…');
     expect(byId.untitled).toMatchObject({ model: 'claude-haiku-5-5', openElsewhere: false });
