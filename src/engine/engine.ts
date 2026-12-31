@@ -3815,7 +3815,8 @@ export class Engine {
           const what = `handling a ${event.type} event of ${this.who(chat.id, chat)}`;
           if (ends || event.type === 'account_limit' || this.held.waits(chat.id)) return this.held.do(chat.id, what, handle, () => ends && this.outside.ownTurnOver(chat));
           try {
-            this.store.atomic(handle);
+            if (event.type === 'alive' && !chat.quietSince) handle(); // each second of its work, and nothing to write
+            else this.store.atomic(handle);
           } catch (err) {
             this.log(`${what} failed: ${appError(err)}`);
           }

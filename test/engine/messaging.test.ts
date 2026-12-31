@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs, { appendFileSync, cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
@@ -1830,6 +1830,10 @@ describe('a chat that gives no sign', () => {
 
     h.proc('Hung').emit({ type: 'alive' });
     expect(h.chat('Hung').quietSince).toBeNull();
+    const writes = vi.spyOn(h.engine['store'], 'atomic');
+    h.proc('Hung').emit({ type: 'alive' }); // each second of its work: that writes nothing
+    expect(writes).not.toHaveBeenCalled();
+    writes.mockRestore();
     await h.cmd({ type: 'stop_chat', chatId: h.chat('Asker').id }); // now nobody waits
     clock += 200;
     await h.waitFor(() => notified().length, 'the user told');
