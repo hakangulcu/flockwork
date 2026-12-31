@@ -966,7 +966,7 @@ export function paint(m: Model, g: Pen, C: Palette, sharp: number, dragged: bool
       c.fresh = m.alive ? 0 : 1;
     }
     if (c.fresh < 1) {
-      const isSeen = a > 0.01 && cx < m.VW && cx1 > 0 && cy < m.VH && cy1 > 0; // from afar they are not drawn at all
+      const isSeen = a > 0.01 && X(cx) < m.VW && X(cx1) > 0 && Y(cy) < m.VH && Y(cy1) > 0; // from afar they are not drawn at all
       c.fresh = isSeen ? Math.min(1, c.fresh + m.dt * 3) : 1;
       if (isSeen) m.moving = true;
     }
