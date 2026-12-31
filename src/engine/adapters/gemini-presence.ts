@@ -252,7 +252,7 @@ export async function geminiOpenSigns(accounts: readonly Account[], realHome: st
   if (!found) return null;
   const outside = found.filter((p) => !own.has(p.pid));
   Object.assign(holders, { pids: outside.map((p) => p.pid), starts: holders.starts + outside.filter((p) => !holders.pids.includes(p.pid)).length, at: Date.now() });
-  return [...outside.filter((p) => names.some((n) => n.slice(0, PRINTED) === p.name.slice(0, PRINTED))).map((p) => String(p.pid)), `presence ${folders}`];
+  return [...outside.filter((p) => names.some((n) => n.slice(0, PRINTED).toLowerCase() === p.name.slice(0, PRINTED).toLowerCase())).map((p) => String(p.pid)), `presence ${folders}`];
 }
 
 // When the process began that holds this conversation open (ms). Null: not known.

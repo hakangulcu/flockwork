@@ -138,7 +138,7 @@ export function findCli(command: string, home: string = os.homedir(), pathEnv: s
 export function runCommand(
   command: string,
   args: string[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal; input?: string } = {},
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal; input?: string; own?: Set<number> } = {}, // own: its number is in there while it runs
 ): Promise<string> {
   if (options.signal?.aborted) {
     return Promise.reject(new Error(`${path.basename(command)} ${args.join(' ')} failed: aborted`));
@@ -159,6 +159,7 @@ export function runCommand(
       detached: true,
     });
     void watchGroup(child);
+    if (child.pid) options.own?.add(child.pid);
     if (options.input !== undefined) {
       child.stdin?.on('error', () => {});
       child.stdin?.end(options.input);
@@ -167,6 +168,7 @@ export function runCommand(
     const done = (error: Error | null) => {
       if (settled) return;
       settled = true;
+      if (child.pid) options.own?.delete(child.pid);
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
       if (error) reject(error);
