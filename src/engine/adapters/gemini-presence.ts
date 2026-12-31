@@ -191,6 +191,10 @@ export async function geminiOpenElsewhereIds(
 const ASK_AGAIN_MS = 30_000; // a process that had no session open is asked again after this
 const STARTS_MS = 10_000; // and at every look while it is this new
 const PRINT_STARTS_MS = 60_000; // one that runs a prompt has its conversation open only near its end
+const PRINT_AGAIN_MS = 5_000; // until then it is asked this often: a new conversation has a new presence file, and that is seen at once
+// It goes on with a conversation, whose file is there and stays as it is. A short run has that open for little more than a
+// second, so it is asked at every look.
+const GOES_ON = /\s(?:-[cr]p?|--(?:continue|conversation|resume|session-id))(?:[\s=]|$)/;
 const RUNS_AGY = /^(?:[^ ]*\/)?agy(?: |$)/; // the first word of a command, however long the rest is
 // agy's commands that open no conversation.
 const NO_CHAT = /^\S*\bagy\s+(acp|agents?|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugins?|remote-control|server|update|usage)\b/;
@@ -223,7 +227,9 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
     const known = asked.get(keyOf(p));
     if (!known || sign !== presenceSign) return true; // a new conversation has a new presence file
     if (known.lock) return leftSince(known.lock.file, p.pid, known.at);
-    return now - Date.parse(`${p.startedAt} UTC`) < (headless(p) ? PRINT_STARTS_MS : STARTS_MS) || now - known.at > ASK_AGAIN_MS;
+    const starts = now - Date.parse(`${p.startedAt} UTC`) < (headless(p) ? PRINT_STARTS_MS : STARTS_MS);
+    if (starts && (!headless(p) || GOES_ON.test(p.command))) return true;
+    return !within(known.at, starts ? PRINT_AGAIN_MS : ASK_AGAIN_MS);
   });
   if (unsure.length) {
     const held = await openFilesOf(unsure.map((p) => p.pid), opts);

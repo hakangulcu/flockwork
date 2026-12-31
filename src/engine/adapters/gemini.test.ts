@@ -12,7 +12,7 @@ import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { executeGeminiCopy, fingerprintGeminiSession, geminiBrainDir, geminiEnv, hooksAreWeaker, planGeminiCopy, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig, undoGeminiPlan } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { geminiSubagentIds, logOf, readGeminiTranscript, resultOf } from './gemini-log.js';
-import { geminiFilesSign, geminiOpenElsewhereIds, geminiOpenSigns, ownGeminiPids } from './gemini-presence.js';
+import { geminiFilesSign, geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSigns, ownGeminiPids } from './gemini-presence.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
 import { neverBegan } from '../../shared/checks.js';
@@ -1895,6 +1895,53 @@ describe('gemini adapter', () => {
       runs('AGY');
       expect(await geminiOpenSigns([acc], home, null, opts)).toContain(String(child.pid));
       expect(await geminiOpenSigns([acc], home, '/bin/sleep', { ownPids: new Set() })).toContain(String(child.pid));
+    } finally {
+      vi.useRealTimers();
+      child.kill('SIGKILL');
+    }
+  });
+
+  it('finds the conversation of an agy -p at the next look, without lsof at every look before it', async () => {
+    const [home, bin] = [tempDir(), tempDir()];
+    const presence = path.join(home, '.gemini/antigravity-cli/presence');
+    fs.mkdirSync(presence, { recursive: true });
+    const lock = (id: string) => path.join(presence, `${id}.lock`);
+    fs.writeFileSync(lock('old'), '');
+    const lsofCommand = path.join(bin, 'lsof'); // says what stands in its file, and counts its runs
+    fs.writeFileSync(lsofCommand, `#!/bin/sh\necho >> '${bin}/runs'\ncat '${bin}/says'\n`, { mode: 0o755 });
+    const holds = (id: string | null) => fs.writeFileSync(path.join(bin, 'says'), `p${child.pid}\0\nfcwd\0n${home}\0\n${id ? `f9\0n${lock(id)}\0\n` : ''}`);
+    const lsofs = () => fs.readFileSync(path.join(bin, 'runs'), 'utf8').length;
+    const child = spawn('sleep', ['60']);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const starts = (command: string) => ({ pid: child.pid!, ppid: 1, tty: null, startedAt: new Date().toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) (\S+) GMT$/, '$1 $3 $2 $5 $4'), command });
+    // A look every second. The last one counts.
+    const looks = async (seconds: number, p: ReturnType<typeof starts>) => {
+      let found: (string | null)[] = [];
+      for (let s = 0; s < seconds; s++) {
+        vi.setSystemTime(Date.now() + 1_000);
+        found = (await geminiOpenSessions([account('gemini')], home, [p], { lsofCommand, ownPids: new Set() }, () => true)).map((x) => x.sessionId);
+      }
+      return found;
+    };
+    try {
+      const asks = starts('agy --model x -p go');
+      holds(null);
+      expect(await looks(20, asks)).toEqual([null]);
+      expect(lsofs()).toBeLessThan(10);
+      // It begins its conversation: a new presence file.
+      fs.writeFileSync(lock('new'), '');
+      holds('new');
+      expect(await looks(1, asks)).toEqual(['new']);
+
+      // One that goes on with a conversation opens the file that is there, for a second or two: no file changes.
+      for (const command of ['agy -r old -p go', 'agy -p go --conversation=old', 'agy -cp go']) {
+        vi.setSystemTime(Date.now() + 60_000);
+        const goesOn = starts(command);
+        holds(null);
+        expect(await looks(3, goesOn)).toEqual([null]);
+        holds('old');
+        expect(await looks(1, goesOn)).toEqual(['old']);
+      }
     } finally {
       vi.useRealTimers();
       child.kill('SIGKILL');
