@@ -230,7 +230,7 @@ import { Gh, Pulls, firstWords, isSeen, pullPage, wordsProblem, type GhOptions, 
 import { wordsKey } from '../shared/pull-words.js';
 import { OF_GITHUB, PullAnswers, given, type Answer } from './pull-said.js';
 import { toldBefore, WhoHeardIt } from './heard.js';
-import { lookedOf, lookersOf, type LookSource } from './lookers.js';
+import { lookedOf, lookersOf, stillRuns, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
 import { AgentJobs } from './jobs.js';
 import { Watching } from './watching.js';
@@ -327,6 +327,7 @@ const pastLines = (t: ImportedTranscript | null): { at: string; item: Transcript
 ];
 const NO_ROOM = /\b(?:EBADF|EMFILE|ENFILE|EAGAIN)\b/; // too many files or programs are open
 const CODE_WAIT_MS = 5_000; // a move waits at most this long for a look at where the code is
+const LOOKERS_MS = { first: 100, apart: 500 }; // after what happened, and between two looks at who is at the work of a task
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
@@ -629,6 +630,7 @@ export class Engine {
   private readonly goesOnMs: number;
   private readonly quietTimer: NodeJS.Timeout;
   private looksSoon: NodeJS.Timeout | null = null; // until who is at the work of which task is read again
+  private lookedAt = -Infinity; // when that was last read
   private readonly firstRests = new Map<string, IsoTime>(); // by task and coder: when that first came to rest there
   private readonly toldLookers = new Map<Id, string>(); // what the window was last told of them, as one text
   private readonly policy: Policy;
@@ -5005,7 +5007,8 @@ export class Engine {
       this.tellQuiet(chat, r);
     }
     this.sleep.look();
-    this.lookSoon(); // also what no event told
+    // Also what no event told. While nobody runs, and nobody is said to be at the work of a task, there is nobody to find.
+    if ([...this.toldLookers.keys()].some((id) => this.tasks.has(id)) || [...this.runtimes].some(([id, r]) => this.chats.has(id) && stillRuns(this.chats.get(id)!, r))) this.lookSoon();
   }
 
   private tellQuiet(chat: Chat, r: Runtime): void {
@@ -8772,12 +8775,19 @@ export class Engine {
     return { chat: above, from: chat.tasks?.findLast((t) => t.id === task.id)?.from ?? chat.createdAt };
   }
 
+  // As it is now: for who asks at once, also about many tasks.
   private lookSource(): LookSource {
-    const known = (id: Id) => this.chats.get(id) ?? this.removed.get(id);
+    const chats = new Map<Id, Chat[]>(); // by task
+    const leds: [Id, ReadonlySet<Id>][] = [];
+    for (const c of [...this.chats.values(), ...this.removed.values()]) {
+      if (c.taskId && !chats.get(c.taskId)?.push(c)) chats.set(c.taskId, [c]);
+      const led = this.runtimes.get(c.id)?.led;
+      if (led) leds.push([c.id, led]);
+    }
     return {
-      chat: known,
-      chats: () => [...this.chats.values(), ...this.removed.values()],
-      led: (id) => this.runtimes.get(id)?.led,
+      chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+      chats: (taskId) => chats.get(taskId) ?? [],
+      leds,
       firstRest: (c, t) => {
         const key = `${t.id} ${c.id}`;
         const at = this.firstRests.get(key) ?? firstRest(this.store, c, t, (id) => this.tasks.get(id));
@@ -8796,6 +8806,7 @@ export class Engine {
     if (this.looksSoon || this.closing) return;
     this.looksSoon = setTimeout(() => {
       this.looksSoon = null;
+      this.lookedAt = performance.now();
       try {
         const src = this.lookSource();
         for (const t of this.tasks.values()) {
@@ -8805,7 +8816,7 @@ export class Engine {
       } catch (err) {
         this.log(`reading who is still at the work of a task failed: ${appError(err)}`); // the next change looks again
       }
-    }, 100);
+    }, Math.max(LOOKERS_MS.first, this.lookedAt + LOOKERS_MS.apart - performance.now()));
     this.looksSoon.unref();
   }
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { abortMerge, compareLink, mergeChanges, mergeDiff, mergedWork, type MergeOptions, mergeState, mergeTask, pushTask, seeRemote, type TaskBranch, unsureSubmodules } from '../../src/engine/merge.js';
 import { finishWorktree, makeWorktree } from '../../src/engine/worktrees.js';
-import type { ChatAgent, Id, MergeState, Task, Trail, TranscriptItem } from '../../src/shared/protocol.js';
+import type { ChatAgent, EngineEvent, Id, MergeState, Task, Trail, TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, git, makeRepo, pushFromElsewhere, startHarness, type Harness } from './harness.js';
 
 
@@ -783,6 +783,34 @@ describe('while other chats are still at the work', () => {
     expect((await look()).step).toBe('waits');
     await h.cmd({ type: 'stop_chat', chatId: h.chat('Reviewer').id });
     expect((await look()).waitsFor.map((l) => l.chatId)).not.toContain(h.chat('Reviewer').id);
+  });
+
+  it('looks who is at it soon after the first of many events, twice a second while more come and once after the last, and not while all rest', async () => {
+    await team();
+    const engine = h.engine as unknown as { lookSource(): unknown; looksSoon: unknown; checkQuiet(): void; emit(event: EngineEvent): void };
+    await h.waitFor(() => !engine.looksSoon, 'the looks after the start');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      const looks = vi.spyOn(engine, 'lookSource');
+      const event = () => engine.emit({ type: 'chat', chat: h.chat('Boss') });
+      event();
+      vi.advanceTimersByTime(60_000);
+      looks.mockClear();
+      const at: number[] = [];
+      for (let ms = 0; ms < 1_200; ms += 50) {
+        event();
+        vi.advanceTimersByTime(50);
+        at.push(looks.mock.calls.length);
+      }
+      expect([at[0], at[1], at[10], at[11], at[21]]).toEqual([0, 1, 1, 2, 3]);
+      vi.advanceTimersByTime(60_000);
+      expect(looks).toHaveBeenCalledTimes(4);
+      engine.checkQuiet();
+      vi.advanceTimersByTime(60_000);
+      expect(looks).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('tells every chat of the project that had a turn, in one note that starts none and names nothing across a wall', async () => {
