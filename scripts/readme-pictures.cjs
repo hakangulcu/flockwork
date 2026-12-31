@@ -40,7 +40,7 @@ const PICTURES = [
   { file: 'look-small.png', day: LANDER, size: [320, 700], steps: [], see: 'Dodge a boulder' },
   { file: 'look-agents.png', day: 'projects=agents', size: [1360, 860], steps: [tab(3)], see: '85 agents' },
   { file: 'look-heard.png', day: 'heard=lander', size: [1200, 900], steps: [tab(3), press('Softer touchdown'), mark('5 m/s'), click('[role=menuitem]', 'Who heard this?')], see: '3 chats have it' },
-  { file: 'look-unheard.png', day: 'task=ready', size: [1200, 810], steps: [tab(3), rests, rests], see: 'if (dead.length > 1) return [];' },
+  { file: 'look-unheard.png', day: 'task=ready&tasks', size: [1200, 810], steps: [tab(3), click('.wings-tabs > button', 'Softer landings'), rests, rests], see: 'if (dead.length > 1) return [];' },
   { file: 'look-github.png', day: 'task=answers', size: [1200, 780], steps: [], see: 'mira-k asked for changes' },
   { file: 'look-both.png', day: 'both=lander&on=pair', size: [1200, 840], steps: [tab(3), whole, scroll('Finished ', 36)], see: 'Side by side' },
   { file: 'look-switches.png', day: 'switches=usual', size: [1200, 780], steps: [click('[role=switch][aria-checked=false]', '')], browser: { page: 'lander.html', at: 'localhost:5173' }, see: 'Does not fit' },

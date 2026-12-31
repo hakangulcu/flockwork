@@ -1,4 +1,4 @@
-// Tasks to look at one by one (?task=work, waits, ready, conflict, finished, review, answers, passed, many or bare opens that one at the right): every
+// Tasks to look at one by one (?task=work, waits, ready, conflict, finished, review, answers, passed, many or bare opens that one at the right; &tasks sorts them into tasks of the map): every
 // name and word here is made up: chats build the software of a lander that sets down on the Moon by itself.
 import type { Chat, EngineEvent, Id, MergeState, Message, Project, SameWork, Task, TranscriptItem } from '../../shared/protocol';
 import { heard } from '../../shared/says';
@@ -10,6 +10,8 @@ import { UNHEARD, unheardDay } from './unheard-day';
 
 const MIN = 60_000;
 const PROJECT = 'p-lander';
+// His tasks on the map (&tasks): the name of each, and which branches are in it.
+const GROUPS: [name: string, branches: (typeof TASK_DAYS)[number][]][] = [['Softer landings', ['ready', 'answers']], ['Rough ground', ['work', 'review', 'passed']], ['Upgrades', ['many', 'conflict']], ['Before launch', ['waits', 'finished', 'bare']]];
 export const TASK_DAYS = ['work', 'waits', 'ready', 'conflict', 'finished', 'review', 'answers', 'passed', 'many', 'bare'] as const;
 
 const ENGINE: Finished = { order: 'When an engine dies on the way down, it must still land. Find out what goes wrong, mend it, and tell me when it is ready.', question: 'Shall it land, or fly back up?', said: 'It lands, on the flattest spot in reach', files: ['src/control/engines.js', 'test/engines.test.js', 'docs/engines.md'], tests: 'npm test -- engines', way: LANDER_WAY, last: 'When an engine dies, the one across from it goes off too, and the others push harder, so the lander stays level. Three cases have a test that failed before.\n\n**Never tried with dust on the camera:** every landing in the tests had a clear view of the ground.\n\nI did not look at landings with almost no fuel left.' };
@@ -67,7 +69,12 @@ export function withTaskDay(data: DemoData, now = Date.now()): DemoData {
   const quiet = new URLSearchParams(globalThis.location?.search).get('unheard') ?? '';
   for (const t of tasks) if (t.status === 'open') t.unheard = UNHEARD[quiet]?.(ago, t) ?? unheardDay(ago, t);
   const pair: SameWork = { id: 'tasks td-many td-ready', kind: 'tasks', sides: [{ chatId: 'td-ready-implementer', taskId: 'td-ready' }, { chatId: 'td-many-implementer', taskId: 'td-many' }], files: ['src/control/engines.js'], fileCount: 1, since: ago(25) };
-  const state = { ...snap.state, projects: [project(PROJECT, 'Moon lander', 'moon-lander'), project('p-mechanic', 'Night mechanic', 'night-mechanic')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app'), ...(which === 'here' || which === 'many' ? { sameWork: [pair] } : {}) };
+  const lander = project(PROJECT, 'Moon lander', 'moon-lander');
+  if (new URLSearchParams(globalThis.location?.search).has('tasks')) {
+    Object.assign(lander, { groups: GROUPS.map(([name], i) => ({ id: `t${i}`, name, at: null })), free: { said: true } });
+    for (const t of tasks) t.groupId = `t${GROUPS.findIndex(([, ids]) => ids.some((id) => t.id === `td-${id}`))}`;
+  }
+  const state = { ...snap.state, projects: [lander, project('p-mechanic', 'Night mechanic', 'night-mechanic')], tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app'), ...(which === 'here' || which === 'many' ? { sameWork: [pair] } : {}) };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, merges, pulls };
 }
 
