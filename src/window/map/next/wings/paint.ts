@@ -1671,6 +1671,7 @@ export function paint(m: Model, g: Pen, C: Palette, sharp: number, dragged: bool
   g.fillRect(0, 0, m.VW, m.VH);
   g.textBaseline = 'alphabetic';
   g.lineCap = 'round';
+  g.lineJoin = 'round';
   const letters = lettering(m);
   const said = shownNow(m, letters.blocks);
   const his = m.hisX === m.restX || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
