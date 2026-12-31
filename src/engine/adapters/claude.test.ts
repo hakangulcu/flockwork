@@ -1429,7 +1429,7 @@ describe('claude adapter', () => {
       models: { fable: { usedPct: 3, resetsAt: expect.stringMatching(/^\d{4}-12-22T20:00:00\.000Z$/) } },
     });
     const start = records().find((r) => r.kind === 'start');
-    expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence']);
+    expect(start.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence', '--safe-mode', '--strict-mcp-config', '--no-chrome']);
     const usage = records().find((r) => r.kind === 'usage');
     expect(usage.stdin.trim()).toBe('/usage');
 
@@ -1459,6 +1459,23 @@ describe('claude adapter', () => {
     });
     expect(parseClaudeUsageJson(JSON.stringify({ result: 'Not signed in. Run /login.' }), dec29)).toBeNull();
     expect(parseClaudeUsageJson(JSON.stringify({ result: 'Unknown command: /usage' }), dec29)).toBe('unsupported');
+  });
+
+  it('reads the limits without what the user added to the CLI, and with it where the CLI says nothing else', async () => {
+    const says = (result: string) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result });
+    const usageStdout = says('Current session: 4% used\nCurrent week (all models): 49% used');
+    const runs = async (scenario: Record<string, unknown>) => {
+      const { adapter, records } = setup(scenario);
+      const reads = [await adapter.readLimits!(account('claude')), await adapter.readLimits!(account('claude'))];
+      const start = records().filter((r) => r.kind === 'start');
+      return { used: reads.map((r) => (r && r !== 'unsupported' ? r.weekly?.usedPct : r)), safe: start.map((r) => r.args.includes('--safe-mode')) };
+    };
+    expect(await runs({ usageStdout })).toEqual({ used: [49, 49], safe: [true, true] });
+    expect(await runs({ usageStdout, usageUnknown: '--safe-mode' })).toEqual({ used: [49, 49], safe: [true, false, false] });
+    expect(await runs({ usageStdout, usageSafe: says('Unknown command: /usage') })).toEqual({ used: [49, 49], safe: [true, false, false] });
+    // Where neither says it, nothing is remembered.
+    expect(await runs({ usageStdout: says('Not signed in. Run /login.') })).toEqual({ used: [null, null], safe: [true, false, true, false] });
+    expect(await runs({ usageStdout: says('Unknown command: /usage') })).toEqual({ used: ['unsupported', 'unsupported'], safe: [true, false, true, false] });
   });
 
   it('distinguishes single-model limits from whole-account limits in plain mode and shows the limit sentence once', async () => {

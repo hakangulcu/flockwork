@@ -7,7 +7,7 @@ import type { LimitsRead, LoneAnswer, LoneUsage } from './types.js';
 export const UNSUPPORTED_CLAUDE_USAGE =
   /unknown\s+(?:slash\s+)?(?:command|skill)[:\s]+["'`]?\/?usage\b|command\s+not\s+found[:\s]+["'`]?\/?usage\b|unknown\s+(?:option|flag)\s+['"`]?(?:--tools|--no-session-persistence|--output-format)\b/i;
 
-const UNKNOWN_SWITCH = /\bunknown\s+(?:option|flag|argument)\b|^error: (?:option|argument)\b/im;
+export const UNKNOWN_SWITCH = /\bunknown\s+(?:option|flag|argument)\b|^error: (?:option|argument)\b/im;
 const LIMIT_REACHED = /\b(?:hit|reached) your\b.*\blimit\b|\blimit reached\b/i;
 
 const SESSION_LINE = /^\s*Current session:\s*(\d+(?:\.\d+)?)%\s*used\b(.*)$/i;

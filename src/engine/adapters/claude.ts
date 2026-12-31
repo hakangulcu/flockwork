@@ -42,7 +42,7 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
-import { UNSUPPORTED_CLAUDE_USAGE, isClaudeThrottle, parseClaudeLimit, parseClaudeUsageJson, parseLoneAnswer } from './claude-usage.js';
+import { UNKNOWN_SWITCH, UNSUPPORTED_CLAUDE_USAGE, isClaudeThrottle, parseClaudeLimit, parseClaudeUsageJson, parseLoneAnswer } from './claude-usage.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, removeDir, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { watchGroup } from './own-group.js';
 import { loadPty } from './pty-screen.js';
@@ -100,6 +100,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   const hooks = new HookServer();
   // The slash commands of a folder, for the map's "/" menu: a CLI with a screen does not list them, so one without is asked.
   const commandLists = new Map<string, Promise<SlashCommand[]>>();
+  let usageWithAll = false; // this CLI says its limits only when it starts with all that the user added to it
 
   const configRootOf = (account: Account) => claudeConfigRoot(account, home);
 
@@ -279,24 +280,34 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
 
     // Reads the account's limits via `/usage` in an empty folder: no model call, no session file.
     // Never keeps or logs any advice text from the CLI's answer.
+    // The plugins, hooks and MCP servers of the user have no part in the answer, and to start them costs seconds of CPU each time.
     async readLimits(account, opts): Promise<LimitsRead> {
       const command = findCommand();
       if (!command) return null;
       const env = claudeEnv(account, home);
-      return withEmptyDir(async (dir) => {
-        try {
-          const out = await runCommand(
-            command,
-            [...commandArgs, '-p', '--output-format', 'json', '--tools', '', '--no-session-persistence'],
-            { cwd: dir, env, timeoutMs: opts?.timeoutMs ?? 15_000, signal: opts?.signal, input: '/usage\n' },
-          );
-          return parseClaudeUsageJson(out);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          if (!opts?.signal?.aborted && UNSUPPORTED_CLAUDE_USAGE.test(message)) return 'unsupported';
-          return null;
-        }
-      });
+      const ask = (alone: readonly string[]) =>
+        withEmptyDir(async (dir): Promise<LimitsRead | 'refused'> => {
+          try {
+            const out = await runCommand(
+              command,
+              [...commandArgs, '-p', '--output-format', 'json', '--tools', '', '--no-session-persistence', ...alone],
+              { cwd: dir, env, timeoutMs: opts?.timeoutMs ?? 15_000, signal: opts?.signal, input: '/usage\n' },
+            );
+            const read = parseClaudeUsageJson(out);
+            return alone.length && (!read || read === 'unsupported') ? 'refused' : read;
+          } catch (error) {
+            if (opts?.signal?.aborted) return null;
+            const message = error instanceof Error ? error.message : String(error);
+            if (alone.length && UNKNOWN_SWITCH.test(message)) return 'refused';
+            return UNSUPPORTED_CLAUDE_USAGE.test(message) ? 'unsupported' : null;
+          }
+        });
+      const read = usageWithAll ? 'refused' : await ask(['--safe-mode', '--strict-mcp-config', '--no-chrome']);
+      if (read !== 'refused') return read;
+      // A CLI that does not know them, or says nothing of the limits with them, is asked as it stands, and later too once it answers so.
+      const whole = await ask([]);
+      if (whole && whole !== 'unsupported' && whole !== 'refused') usageWithAll = true;
+      return whole === 'refused' ? null : whole;
     },
 
     async askAlone(account, { model, effort, system, text }, opts): Promise<LoneAnswer> {
