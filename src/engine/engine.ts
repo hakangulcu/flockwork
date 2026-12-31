@@ -327,7 +327,6 @@ const pastLines = (t: ImportedTranscript | null): { at: string; item: Transcript
 ];
 const NO_ROOM = /\b(?:EBADF|EMFILE|ENFILE|EAGAIN)\b/; // too many files or programs are open
 const CODE_WAIT_MS = 5_000; // a move waits at most this long for a look at where the code is
-const LOOKERS_MS = { first: 100, apart: 500 }; // after what happened, and between two looks at who is at the work of a task
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
@@ -630,7 +629,6 @@ export class Engine {
   private readonly goesOnMs: number;
   private readonly quietTimer: NodeJS.Timeout;
   private looksSoon: NodeJS.Timeout | null = null; // until who is at the work of which task is read again
-  private lookedAt = -Infinity; // when that was last read
   private readonly firstRests = new Map<string, IsoTime>(); // by task and coder: when that first came to rest there
   private readonly toldLookers = new Map<Id, string>(); // what the window was last told of them, as one text
   private readonly policy: Policy;
@@ -8807,7 +8805,6 @@ export class Engine {
     if (this.looksSoon || this.closing) return;
     this.looksSoon = setTimeout(() => {
       this.looksSoon = null;
-      this.lookedAt = performance.now();
       try {
         const src = this.lookSource();
         for (const t of this.tasks.values()) {
@@ -8817,7 +8814,7 @@ export class Engine {
       } catch (err) {
         this.log(`reading who is still at the work of a task failed: ${appError(err)}`); // the next change looks again
       }
-    }, Math.max(LOOKERS_MS.first, this.lookedAt + LOOKERS_MS.apart - performance.now()));
+    }, 100);
     this.looksSoon.unref();
   }
 

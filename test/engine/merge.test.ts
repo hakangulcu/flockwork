@@ -785,7 +785,7 @@ describe('while other chats are still at the work', () => {
     expect((await look()).waitsFor.map((l) => l.chatId)).not.toContain(h.chat('Reviewer').id);
   });
 
-  it('looks who is at it soon after the first of many events, twice a second while more come and once after the last, and not while all rest', async () => {
+  it('looks who is at it soon after the first of many events, once for all that come meanwhile, and not while all rest', async () => {
     await team();
     const engine = h.engine as unknown as { lookSource(): unknown; looksSoon: unknown; checkQuiet(): void; emit(event: EngineEvent): void };
     await h.waitFor(() => !engine.looksSoon, 'the looks after the start');
@@ -796,18 +796,14 @@ describe('while other chats are still at the work', () => {
       event();
       vi.advanceTimersByTime(60_000);
       looks.mockClear();
-      const at: number[] = [];
-      for (let ms = 0; ms < 1_200; ms += 50) {
-        event();
-        vi.advanceTimersByTime(50);
-        at.push(looks.mock.calls.length);
-      }
-      expect([at[0], at[1], at[10], at[11], at[21]]).toEqual([0, 1, 1, 2, 3]);
-      vi.advanceTimersByTime(60_000);
-      expect(looks).toHaveBeenCalledTimes(4);
+      for (let i = 0; i < 10; i++) event();
+      vi.advanceTimersByTime(99);
+      expect(looks).toHaveBeenCalledTimes(0);
+      vi.advanceTimersByTime(1);
+      expect(looks).toHaveBeenCalledTimes(1);
       engine.checkQuiet();
       vi.advanceTimersByTime(60_000);
-      expect(looks).toHaveBeenCalledTimes(4);
+      expect(looks).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
