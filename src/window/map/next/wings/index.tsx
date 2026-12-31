@@ -1,10 +1,12 @@
 // The new map: him at the left, the chats he leads, their agents on two wings, those they lead at the right, and who talks with
-// whom. It is painted on one canvas, because places, lines and words move together. Over it lie as HTML: the sentence at the
-// top, what waits for him with its buttons, and an empty button for each thing for the keyboard and a screen reader (Reach).
+// whom. It is painted on one canvas, because places, lines and words move together; only what is on its way on a line has a small
+// one of its own over it. Over both lie as HTML: the sentence at the top, what waits for him with its buttons, and an empty button
+// for each thing for the keyboard and a screen reader (Reach).
 //   model.ts   what the map holds      world.ts   the state of the app as chats, agents and talks
 //   layout.ts  where each stands       paths.ts   the curves             text.ts   words and lines of words
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
-// It draws while something moves, and rests otherwise.
+//   changes.ts draws what changed     comets.ts  what is on its way
+// It draws while something on it moves, and rests otherwise.
 import { whoBuilds } from '../../../both/words';
 import { NOBODY_WAITS } from '../../../counts';
 import { isValidElement, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
@@ -26,11 +28,13 @@ import { farKey, farY } from './beyond';
 import { allAnew, allElsewhere, bring, byHand, byWheel, endOf, fit, fitTo, forHim, fromTask, goBack, goTo, hasButtons, light, look, pan, resized, seenNow, settle, show, slideAgain, slideTo, tick, toNew, toTask, unlight, unreveal, zoomAt, zoomTo, type Seen } from './camera';
 import { canName } from './calm';
 import { Sheet } from './changes';
+import { Sky, type Comet } from './comets';
 import { canAnswer, closes, sameWay, isClear, isCut, isLoose, isUnderHand, low, outside, roof, toolsAre, wordsOf, type Edge, type Outside, type Pressed } from './edge';
 import { TaskTabs } from './TaskTabs';
 import { TABS, isThereToPress, onIsle, isSmall, tabsOf } from './focus';
 import { areApart, isShown, isleBy, isleOfOlder, remembered, toTell, underName, wouldTidy, type Recalled } from './free';
 import { layout, sized } from './layout';
+import { arrives } from './lettering';
 import type { OnMap } from '../../../heard';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Fits, type Model, type Told } from './model';
 import { paint, type Palette } from './paint';
@@ -180,13 +184,14 @@ const isOther = (c: Chat, box: HTMLElement): boolean => (box.dataset.folded === 
 function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, heard = null, litWithout, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, signs, saw, arranged, onDrop, onGroup, onPlaced, onTidies, sorts, empty, onGround, tools: moreTools, more, under, wants, wantsInShort, told, children, maps, onAnew }: WingsProps & { maps: Maps; onAnew(project: Id): void }) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const lines = useRef<HTMLCanvasElement>(null); // what is on its way there
   const top = useRef<HTMLDivElement>(null);
   const foot = useRef<HTMLDivElement>(null);
   const slid = useRef<Pressed | null>(null);
   const reach = useRef<HTMLDivElement>(null);
   const model = useRef<Model>(null);
   const colours = useRef<Palette>(null);
-  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, faults: 0, along: (): boolean => false, sheet: new Sheet(), eye: '' });
+  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, drawn: false, tries: 0, faults: 0, along: (): boolean => false, sheet: new Sheet(), eye: '', sky: new Sky(), comets: [] as Comet[], sharp: 1, flies: false }); // flies: only what is on its way is drawn in the next frame
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
@@ -258,15 +263,21 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const goes = look(m) || carried || waits;
     const g = el.getContext('2d', { alpha: false })!;
     const eye = `${m.k} ${m.tx} ${m.ty}`;
-    // While he looks at the same place only what changed is drawn. When the map itself moves nothing is where it was.
+    // While he looks at the same place only what changed is drawn, and what is on its way lies on a canvas of its own. When the map itself
+    // moves nothing is where it was.
+    [r.comets, r.sharp] = [[], sharp];
     if (eye === r.eye) {
-      paint(m, r.sheet, colours.current!, sharp, r.dragged);
+      paint(m, r.sheet, colours.current!, sharp, r.dragged, (all) => {
+        r.comets = all;
+        r.sheet.comets();
+      });
       r.sheet.show(g, w, h);
     } else {
       r.sheet.forget();
       paint(m, g, colours.current!, sharp, r.dragged);
     }
     r.eye = eye;
+    r.sky.draw(lines.current!, r.comets, m.clock, sharp, r.sheet, m.VW, m.VH);
     if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
     const close = (box: HTMLElement, id: Id, shut: boolean) => {
       const had = shut && document.activeElement;
@@ -333,9 +344,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // Also while something on the map still moves: with chats at work it seldom comes to rest.
     const out = outside(m);
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
-    const rests = !goes && !m.moving && m.still >= 11;
+    const stands = !goes && !m.moving && m.still >= 11;
+    const rests = stands && !m.trips.length;
     const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
-    if (!rests || (m.isles && m.opened !== null && opens(m))) wake();
+    if (!stands || (m.isles && m.opened !== null && opens(m))) wake();
+    else if (!rests) flyOn();
     else r.last = 0;
     if (m.isles && (rests || m.clock > placed.current.next)) keepPlaces(m);
     if (!rests && !comes) return;
@@ -349,12 +362,26 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     });
     setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The map stands and only something on its lines moves: the map is not laid out and painted again for that, until words arrive or
+  // nothing is on its way any more.
+  const flies = (now: number) => {
+    const [m, r] = [model.current!, run.current];
+    const clock = m.clock + (r.last ? Math.min(50, now - r.last) : 1000 / 60);
+    const goOn = (q: { t0: number; ms: number }) => clock - q.t0 < q.ms;
+    if (behind.current || arrives(m, clock) || !m.trips.some(goOn) || r.sharp !== (devicePixelRatio || 1)) return draws(now);
+    [r.frame, r.last, m.clock] = [0, now, clock];
+    [m.trips, r.comets] = [m.trips.filter(goOn), r.comets.filter(goOn)];
+    r.sky.draw(lines.current!, r.comets, clock, r.sharp, r.sheet, m.VW, m.VH);
+    flyOn();
+  };
   // A fault in one frame leaves half a picture, or none. Then he holds nothing any more, the canvas is begun anew, and it is drawn again:
   // some times at once, and after that each time the map is woken.
   const step = useCallback((now: number) => {
     const [m, r, el] = [model.current!, run.current, canvas.current];
+    const only = r.flies;
+    r.flies = false;
     try {
-      draws(now);
+      (only ? flies : draws)(now);
       r.faults = 0;
     } catch (e) {
       console.error('The map could not be drawn', e);
@@ -367,8 +394,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
   }, [draws]); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {
+    run.current.flies = false;
     if (!run.current.frame) run.current.frame = requestAnimationFrame(step);
   }, [step]);
+  const flyOn = () => {
+    if (run.current.frame) return;
+    run.current.frame = requestAnimationFrame(step);
+    run.current.flies = true;
+  };
   // While it opens it is drawn before the window shows it: with the size of its window, and with all questions measured in their
   // cards. So the first picture is the one it rests in.
   const drawAtOnce = () => {
@@ -380,6 +413,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (boxes.some(([c, box]) => isOther(c, box)) && r.tries++ < 4) return drawAgain();
     [r.drawn, r.tries] = [true, 0];
     cancelAnimationFrame(r.frame);
+    r.flies = false;
     step(performance.now());
     r.last = 0; // the clock of the frames is another one
     root.current!.setAttribute('data-opens', ''); // until the next frame: what comes with this picture does not fade in
@@ -423,6 +457,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       // The browser has stretched the last picture to the new size already. This one takes its place before anybody sees that, with
       // the buttons and the words that lie over it.
       cancelAnimationFrame(run.current.frame);
+      run.current.flies = false;
       flushSync(() => step(performance.now()));
       run.current.last = 0; // the clock of the frames is another one
     });
@@ -891,6 +926,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   return (
     <div ref={root} className="wings" data-free={free || undefined} style={{ '--covered': `${!m || m.VW - sideWidth < 100 ? 0 : sideWidth}px` } as CSSProperties}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
+      <div className="wings-comets" aria-hidden="true">
+        <canvas ref={lines} />
+      </div>
       <Reach ref={reach} bodies={bodies.filter(isThere)} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (
         <Ask key={c.id} id={c.id} folded={c.folded} all={askers.current} wake={wake} show={tools.show}>

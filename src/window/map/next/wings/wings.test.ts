@@ -34,6 +34,7 @@ import { farKey, farY } from './beyond';
 import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { DETAILS, hasName } from './steps';
 import { farAt, width, wrap } from './text';
+import { arrives } from './lettering';
 import { recountRows } from './rows';
 import { DOWN, JOB, REST, UP, doesIn, doesOf, groundOf, wayOf, type Track } from './tracks';
 import { mayAllow, standing, type Stood } from '../../../allowGuard';
@@ -2428,6 +2429,26 @@ it('what is on its way to a chat that is only counted is not seen either: no dot
   };
   for (const c of m.roots) expect([c.id, goes({ order: c }) > 0]).toEqual([c.id, c.inside > 0.5]);
   expect(new Set(m.roots.map((c) => c.inside > 0.5)).size).toBe(2);
+});
+
+it('the map is not drawn for what is on its way, only at the moment in which words arrive', () => {
+  const m = open(dayOf('four'), 1440, 900);
+  const [from, to] = m.chats as [Chat, Chat];
+  rest(m);
+  for (let i = 0; i < 60; i++) (layout(m), drawnAs(m));
+  m.trips = [{ path: { from, to }, t0: m.clock, ms: 1300 }, { path: { order: to }, t0: m.clock, ms: 1300 }];
+  layout(m);
+  drawnAs(m);
+  expect([m.trips.length, m.moving]).toEqual([2, false]);
+  const at = Array.from({ length: 80 }, () => {
+    const clock = m.clock + 16;
+    const now = arrives(m, clock);
+    m.clock = clock;
+    return now ? clock : 0;
+  }).filter(Boolean);
+  expect(at.length).toBe(1);
+  // Then they stand on the line: until that moment it shows the word before them.
+  expect(at[0]! - m.trips[0]!.t0).toBeGreaterThanOrEqual(950);
 });
 
 it('agents that end in a chat whose wings are shut move nothing there, as nobody sees it; in the open one the others close up', () => {

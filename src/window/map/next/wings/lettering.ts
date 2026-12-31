@@ -130,7 +130,10 @@ export function headed(way: readonly Curve[], wide: number, k: number): { line: 
   return { line: [...way.slice(0, -1), [e[0], e[1], e[2], e[3], e[4] - ux * near, e[5] - uy * near, e[6] - ux * cut, e[7] - uy * cut]], ux, uy, long, high };
 }
 // While the last word is on its way the line still shows the one before.
-const onItsWay = (m: Model, t: Talk) => !t.owed && m.clock - (latest(t)?.sent ?? -Infinity) < 950;
+const ARRIVES = 950; // ms
+const onItsWay = (m: Model, t: Talk) => !t.owed && m.clock - (latest(t)?.sent ?? -Infinity) < ARRIVES;
+// Whether the words of one of them come on their line before that moment.
+export const arrives = (m: Model, clock: number): boolean => m.trips.some((q) => 'from' in q.path && m.clock - q.t0 < ARRIVES && clock - q.t0 >= ARRIVES);
 function talkLines(m: Model): TalkLine[] {
   const many = m.chats.length > one(m, 'many');
   const isOn = (id: string) => id === m.hov || id === m.sel;
