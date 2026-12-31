@@ -204,6 +204,26 @@ it('lines whose chat never came are gone after a start, and one that has none de
   expect(again).toBe(0);
 });
 
+it('chats with equal slash commands share one list after a start, and one that gets others leaves the rest as they were', async () => {
+  h = await startHarness();
+  await h.setup({ A: 'Claude Work', B: 'Claude Work', C: 'Claude Work' });
+  const list = (...names: string[]) => names.map((name) => ({ name, description: `${name} it`, hint: '' }));
+  const says = (name: string, ...names: string[]) => h.proc(name).emit({ type: 'commands', commands: list(...names) });
+  says('A', 'compact', 'review');
+  says('B', 'compact', 'review');
+  says('C', 'compact', 'test');
+  const { dataDir } = h;
+  await h.close(true);
+  h = await startHarness({ dataDir });
+  const of = () => ['A', 'B', 'C'].map((n) => h.chat(n).commands);
+  expect(of()).toEqual([list('compact', 'review'), list('compact', 'review'), list('compact', 'test')]);
+  expect(of()[0]).toBe(of()[1]);
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'hi' });
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+  says('A', 'compact');
+  expect(of()).toEqual([list('compact'), list('compact', 'review'), list('compact', 'test')]);
+});
+
 // B's ask waits in A for the next turn when A's turn ends in a database that takes no write.
 describe('the end of a turn that cannot be written', () => {
   // Another program holds the write lock.

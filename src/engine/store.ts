@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { isLong, packed, unpacked } from './packed.js';
 import {
   NOT_FOUND,
@@ -21,6 +22,7 @@ import {
   type Project,
   type RuleScope,
   type RuleSet,
+  type SlashCommand,
   type Task,
   type TranscriptEvent,
   type TranscriptItem,
@@ -513,8 +515,17 @@ export class Store {
       .run(task.id, task.projectId, JSON.stringify(task));
   }
 
+  // Many have the same slash commands: these share one list, as a list is never changed, only replaced.
   listChats(): Chat[] {
-    return this.readable('chat');
+    const chats = this.readable<Chat>('chat');
+    const lists: SlashCommand[][] = [];
+    for (const chat of chats) {
+      if (!chat.commands?.length) continue;
+      const known = lists.find((l) => l.length === chat.commands.length && isDeepStrictEqual(l, chat.commands));
+      if (known) chat.commands = known;
+      else lists.push(chat.commands);
+    }
+    return chats;
   }
 
   putChat(chat: Chat): void {
