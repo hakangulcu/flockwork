@@ -178,7 +178,7 @@ The two questions above look for the one or two things that matter most, and dro
 - **What the app does not know it says**, in the last line: how many of the points you were told, on how many Sonnet gave no answer, and how many things it named that stand in no report. At most 60 points go into one question, the newest first.
 - **How often.** With the look, and never by itself. What you were told, or know, is not asked about again.
 - **How good it is.** It was tried once, on 30 December 2026, on 20 branches of one project, this one. Of 82 things that nobody had told, and that were known before, 78 stood in the list; the way before had shown 3. Of 40 points drawn by lot from those that it called not told, 1 had been told for certain, and 1 more can be argued. At most two on a branch were loud, on 7 of the 20. These numbers say less than it seems: the 82 had been collected from the same lines of the same reports, all 35 reports had such lines, the leading chat was one that tells much, and the one who wrote the question also judged most of the answers. How well Sonnet does with reports without such lines was not measured. What an agent does not write down only the look at the change can find.
-- **What it costs.** In that trial about $0.10 for each branch, at the list price of December 2026, beside the other two questions.
+- **What it costs.** In that trial about $0.10 for each branch, at the list price of December 2026, beside the other two questions. All three together are about $0.40 for a usual branch: $0.04 for the warnings in the reports, $0.26 for what was done, and $0.10 for these points.
 
 ### A branch that the app did not make
 

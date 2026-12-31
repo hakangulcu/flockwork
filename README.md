@@ -7,9 +7,11 @@
 
 <p align="center"><b>All your Claude Code and Gemini chats on one live map.</b><br>See who works for whom, answer who waits, and merge what is ready. A Mac app.</p>
 
-![A film of the app, 36 seconds: the map of a project grows to 13 chats on three accounts, and their agents fill it; one task from near, where Gemini finds a fault in the work of Claude, and Claude mends it; a question is answered on Home; a finished branch is merged](docs/flockwork.webp)
+![A film of the app, 36 seconds: the map of a project grows to 13 chats on three accounts, and their agents fill it; one task from near, where Gemini finds a fault in the work of Claude, and Claude fixes it; a question is answered on Home; a finished branch is merged](docs/flockwork.webp)
 
 *A real run on three accounts with the cheapest models: five minutes, cut to 36 seconds. It followed a script, the projects are invented, and the two task names were added in the cut.*
+
+*The pictures below show the app with invented data. The terminal and the browser window in them are drawn.*
 
 ## Why
 
@@ -104,6 +106,7 @@ Before one turn of a Claude chat starts its 100th agent, the app asks you.
 
 </details>
 
+- **Your own terminal**: [`flockwork claude`](docs/interface.md#the-flockwork-command-a-chat-in-your-own-terminal) or `flockwork agy` opens a chat there and in the app at once. **Continue here** goes on in the app with a chat that you started outside it.
 - **Messages**: one quiet line shows who wrote to whom last. A press lists all of them, with the answers and who still waits.
 - **Night mode**: chats go on while you sleep. It presses no **Allow** and merges nothing, and Home says what happened.
 - **Runs from scripts**: when a chat starts `claude -p` or `agy -p`, also in the background, that run shows under it.
