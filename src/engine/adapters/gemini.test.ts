@@ -1830,11 +1830,13 @@ describe('gemini adapter', () => {
     for (const d of ['presence', 'brain']) fs.mkdirSync(path.join(cli, d), { recursive: true });
     const lock = (id: string) => path.join(cli, 'presence', `${id}.lock`);
     for (const id of ['one', 'two']) fs.writeFileSync(lock(id), '');
-    // Both programs count their runs and say what stands in their file.
-    const [lsofCommand, pgrepCommand] = ['lsof', 'pgrep'].map((name) => {
+    // Both programs count their runs and say what stands in their file; pgrep the processes there whose name has the pattern
+    // in it, with the first 15 letters of it, as the real one does.
+    const says = { lsof: 'cat', pgrep: `for pattern; do :; done; while read -r pid name; do echo "$name" | grep -Eqi -- "$pattern" && echo "$pid $(printf %.15s "$name")"; done; exit 0` };
+    const [lsofCommand, pgrepCommand] = (['lsof', 'pgrep'] as const).map((name) => {
       const file = path.join(bin, name);
       fs.writeFileSync(`${file}.says`, '');
-      fs.writeFileSync(file, `#!/bin/sh\necho >> '${file}.runs'\ncat '${file}.says'\n`, { mode: 0o755 });
+      fs.writeFileSync(file, `#!/bin/sh\necho >> '${file}.runs'\nexec < '${file}.says'\n${says[name]}\n`, { mode: 0o755 });
       return file;
     }) as [string, string];
     const lsofs = () => (fs.existsSync(`${lsofCommand}.runs`) ? fs.readFileSync(`${lsofCommand}.runs`, 'utf8').length : 0);
@@ -1860,7 +1862,7 @@ describe('gemini adapter', () => {
       expect(lsofs()).toBe(1);
 
       // A program with another name that could hold one, and does so without a change of any file.
-      runs('language_server');
+      runs('Language_server_macos_arm');
       await looks(2);
       expect(signs).not.toContain(String(child.pid)); // it is no agy: nothing for the finder
       holds('one');
@@ -1880,44 +1882,14 @@ describe('gemini adapter', () => {
       // Before a turn it is always asked anew.
       for (let i = 0; i < 2; i++) await geminiOpenElsewhereIds(acc, home, ['two'], opts);
       expect(lsofs()).toBe(before + 3);
+
+      // agy under another name on disk, and the real pgrep.
+      runs('agy-of-a-very-long-name');
+      expect(await geminiOpenSigns([acc], home, '/bin/agy-of-a-very-long-name', opts)).toContain(String(child.pid));
+      expect(await geminiOpenSigns([acc], home, '/bin/sleep', { ownPids: new Set() })).toContain(String(child.pid));
     } finally {
       vi.useRealTimers();
       child.kill('SIGKILL');
-    }
-  });
-
-  it('knows by the names of the processes who runs outside the app and could hold a session', async () => {
-    const [bin, home] = [tempDir(), tempDir()];
-    const start = (name: string) => {
-      fs.copyFileSync('/bin/sleep', path.join(bin, name));
-      fs.chmodSync(path.join(bin, name), 0o755);
-      return spawn(path.join(bin, name), ['60']);
-    };
-    const children = [start('agy-of-a-very-long-name'), start('Language_Server_of_a_test')];
-    try {
-      await Promise.all(children.map((c) => new Promise((resolve) => c.once('spawn', resolve))));
-      const signs = () => geminiOpenSigns([account('gemini')], home, path.join(bin, 'agy-of-a-very-long-name'));
-      expect(await signs()).toContain(String(children[0]!.pid));
-      expect(await signs()).not.toContain(String(children[1]!.pid));
-
-      // The second one alone is enough for lsof to be asked every 15 seconds.
-      children[0]!.kill('SIGKILL');
-      await new Promise((resolve) => children[0]!.once('exit', resolve));
-      const lock = path.join(home, '.gemini/antigravity-cli/presence/one.lock');
-      fs.mkdirSync(path.dirname(lock), { recursive: true });
-      fs.writeFileSync(lock, '');
-      const lsofCommand = path.join(bin, 'lsof');
-      fs.writeFileSync(lsofCommand, `#!/bin/sh\necho >> '${bin}/runs'\n`, { mode: 0o755 });
-      vi.useFakeTimers({ toFake: ['Date'] });
-      for (let i = 0; i < 3; i++) {
-        await signs();
-        await geminiOpenElsewhereIds(account('gemini'), home, ['one'], { lsofCommand, look: true });
-        vi.setSystemTime(Date.now() + 16_000);
-      }
-      expect(fs.readFileSync(path.join(bin, 'runs'), 'utf8')).toHaveLength(3);
-    } finally {
-      vi.useRealTimers();
-      for (const c of children) c.kill('SIGKILL');
     }
   });
 
