@@ -34,6 +34,9 @@ const begin = async (dataDir?: string) => {
     return changes.push(q), finds();
   };
 };
+// The looks are counted by the day, and the clock goes on by minutes in a test: it is noon here at whatever hour this runs.
+const utc = new Date().getUTCHours();
+process.env.TZ = `Etc/GMT${utc < 12 ? '-' : '+'}${Math.abs(12 - utc)}`; // behind a minus the zones in the east
 beforeEach(async () => {
   shift = 0;
   [reports, changes, points, logged.length] = [[], [], [], 0];
