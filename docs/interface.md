@@ -42,11 +42,11 @@ Home, All projects, the map of a project and what opens at the right are new, an
   - **Keep this one** stands where a branch has **Merge**. The line below it says before the press what it closes, and how many chats stop. It merges nothing: after it the branch that stays is one as any other. When the other one has work that is nowhere else, nothing is closed, and the foot names that work first; when you have gone on to another page meanwhile, a message says it. A warning of an agent that you have not settled stands as one line above **Keep this one** on all three faces, also when it is about the other one, and leads to it. **Open on GitHub** is there for one of two only when its pull request is open already.
 - A colour says whose model it is: orange Claude, blue Gemini. Yellow waits for you, red failed. The colour and the sign chosen for an account show in the earlier look only.
 
-![The map of a project with five tasks side by side: 8 of 16 chats, 2 jobs and 17 agents at work; one chat asks, one ended with a question, one failed, and a chat with five jobs of agents](look-map.png)
+![The map of a project with six tasks side by side: 17 of 25 chats, 2 jobs and 60 agents at work; words on the lines between chats; one chat asks, one ended with a question, one failed, and a chat with five jobs of agents](look-map.png)
 
 ![A chat with 85 agents at work in two teams; the ones that went silent stand there by name](look-agents.png)
 
-![A chat open at the right with its real terminal, beside its task on the map](look-terminal.png)
+![A chat open at the right with its real terminal, beside its task on the map; a press on Chat shows its talk, a press on Terminal the terminal again](look-terminal.webp)
 
 ![A chat open at the right on Chat: its last words, and a command that waits for Allow or Deny](look-chat.png)
 
@@ -71,7 +71,7 @@ The new map has no areas of tasks and does not fold them: **Fit** shows all of a
 
 `⌘B`, or the button at the right of the top bar, makes the window small: it stands beside your editor and says who needs you, what is finished and what is at work, in which project, and whose model it is. `⌘B` again, or its button at the top right, brings the whole window back as it was. A window that you drag narrower than 640 points is the small one too.
 
-<img src="look-small.png" width="300" alt="The small window: four pieces of work need you, four are finished and new, six are at work">
+<img src="look-small.png" width="300" alt="The small window: four pieces of work need you, three are finished and new, nine are at work">
 
 - **From the top**: who needs you, with the same number as on Home, the tabs and the Dock; what is finished and new to you, or still to be merged, pushed or answered; what is at work, where one that is **Used up** or **Silent** says so, with the model where only that one is used up, and is counted apart; and, in one line, what else ended in the last seven days. Each piece of work stands in one place only, but a chat that ended with a question has a row of its own beside what else came of its piece, such as a branch that is ready to merge. In a low window those at work become one sentence, then the older results fold; who needs you never folds. Press a head to open or fold it. A chat that ended with a question stands among those that need you, as **Left a question**; a press opens it in the whole window.
 - **It only shows.** Nothing is allowed, answered, started or merged there. A press on a row brings the whole window, with that chat or branch open at the right; a second press right after it does nothing. **Seen**, where you point at a new result, puts it with those that you have seen, and the chat gets no message. While you point into the window no row moves.

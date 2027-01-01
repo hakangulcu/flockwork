@@ -23,7 +23,7 @@ I built Flockwork because I lost track of my own chats, and I use it every day. 
 
 Lines lead to the chats that you gave work to, on to the chats they lead, and to the agents of each one. What two chats write to each other stands between them. You see chats from your terminals and from the Claude app there too, without importing anything.
 
-![The map of the project Moon lander: 16 chats in five tasks that stand side by side, 17 agents at work; in Rough ground a chat asks for permission, in Upgrades one failed, and in Faults before launch five jobs of agents run side by side](docs/look-map.png)
+![The map of the project Moon lander: 25 chats, most of them in six tasks side by side, and 60 agents at work. On the lines between the chats stand their words: a Gemini reviewer found a fault, a question waits for its answer, and two answers went from one task to another. In Rough ground a chat asks for permission, in Upgrades one failed, and in Faults before launch one chat has five jobs of agents](docs/look-map.png)
 
 - **Tasks** are small maps of their own on one open ground. Make one with **New task** and drag its name to where you want it, or press **Sort into tasks**, and a small Claude model suggests them. **Tidy up** puts all in order again.
 - **Zoom** as far as you like. It is the same map at every size: from afar you see who needs you, from near what each one does.
@@ -31,9 +31,9 @@ Lines lead to the chats that you gave work to, on to the chats they lead, and to
 
 ## Press a chat, and you are in its terminal
 
-It is the real one: Claude Code or `agy`, beside the map. Type there, or turn to **Chat** and read the talk.
+It is the real one: Claude Code or `agy`, beside the map, and you type there. **Chat** at the top, or `⌘T`, shows the same chat as a talk that reads easily; **Terminal**, or `⌘T` again, brings you back.
 
-![The task Softer landings on the map; at the right the terminal of its implementer, a Claude Code chat that runs six agents; on the map an arrow from the Gemini reviewer says "Too fast in Newton"](docs/look-terminal.png)
+![The task Softer landings on the map, and at the right the terminal of Fuel implementer, a Claude Code chat that runs six agents. The mouse presses Chat, and the same work stands there as a talk; it presses Terminal, and the terminal is back; then it closes the chat and opens it again from the map](docs/look-terminal.webp)
 
 You can go on starting chats in your own terminal. Press **Add them** once in **Settings > Chats**, and the app shows the real terminal of these chats too, in every terminal window that you open after that. There you only look; you type where you started them.
 
@@ -41,7 +41,7 @@ You can go on starting chats in your own terminal. Press **Add them** once in **
 
 **Home** collects questions, permissions, failures and new results from all projects and accounts. You answer there.
 
-![Home: four chats need you. One wants to run a command, with Allow and Deny; one asks whose words come first, with two answers; one failed, with Restart. Beside them five new results, two of them ready to merge, and under Noticed a command that failed five times in a row](docs/home.png)
+![Home: four chats need you. One wants to run a command, with Allow and Deny; one asks whose words come first, with two answers; one failed, with Restart. Beside them four new results, two of them ready to merge, and under Noticed a command that failed five times in a row](docs/home.png)
 
 - **It says what goes wrong while a chat works**: the same command failed three times, a command runs for more than an hour, a test was switched off, an agent ended without a report. It reads that from what the chats do, and asks no model.
 - **It says how the work stands**, with the same words on every page: "Ready to merge", "Ready to merge, no test run was seen", "Not ready: 2 checks failed".
@@ -64,7 +64,7 @@ It also looks at branches that a Claude chat pushed by itself, and at work of ag
 
 A chat on your work account can ask one on your private account, or let Gemini review what Claude wrote. You see what is left of each account, and move a chat before its limit stops it. If you allow it, chats move by themselves when a limit is used up. You can also [keep an account apart](docs/setup-and-accounts.md#accounts) from all others.
 
-![The dialog "Move Implementer to another account": Claude Work has 58% of its 5 hours left, Gemini 26% of its week; the whole conversation goes with it](docs/look-move.png)
+![The dialog "Move Engine implementer to another account": Claude Work has 58% of its 5 hours left, Gemini 26% of its week; the whole conversation goes with it](docs/look-move.png)
 
 ## Try the work before you merge it
 
