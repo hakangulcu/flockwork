@@ -27,7 +27,7 @@ function setup(body: Record<string, unknown>) {
       permissionMode: 'manual',
       readOnly: false,
       resumeSessionId: null,
-      instructions: 'You are a chat in Orchestrator.',
+      instructions: 'You are a chat in Flockwork.',
       mcp: MCP,
       saveImage: () => null,
       ...more,
@@ -85,7 +85,7 @@ describe('grok adapter', () => {
     expect(env).toEqual({ GROK_HOME: path.join(dir, '.grok'), GROK_CLAUDE_HOOKS_ENABLED: '0', GROK_CLAUDE_MCPS_ENABLED: '0', GROK_CURSOR_HOOKS_ENABLED: '0', GROK_CURSOR_MCPS_ENABLED: '0' });
     expect(requests('authenticate')).toEqual([{ methodId: 'cached_token', _meta: { headless: true } }]);
     expect(requests('session/new')).toEqual([
-      { cwd: dir, mcpServers: [{ type: 'http', name: expect.stringMatching(/^orch-[0-9a-f]{8}$/), url: MCP.url, headers: [{ name: 'Authorization', value: 'Bearer t' }] }], _meta: { rules: expect.stringMatching(/^You are a chat in Orchestrator\.\s+.*"orch" is called "orch-[0-9a-f]{8}"/), yoloMode: false, autoMode: false } },
+      { cwd: dir, mcpServers: [{ type: 'http', name: expect.stringMatching(/^orch-[0-9a-f]{8}$/), url: MCP.url, headers: [{ name: 'Authorization', value: 'Bearer t' }] }], _meta: { rules: expect.stringMatching(/^You are a chat in Flockwork\.\s+.*"orch" is called "orch-[0-9a-f]{8}"/), yoloMode: false, autoMode: false } },
     ]);
     expect(requests('session/set_config_option')).toMatchObject([{ configId: 'reasoning_effort', value: 'xhigh' }]);
     expect(requests('session/prompt')).toMatchObject([{ prompt: [{ type: 'text', text: 'Go' }] }]); // the instructions went with the session

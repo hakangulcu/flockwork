@@ -830,7 +830,7 @@ it('turned off it asks git nothing, takes a clean folder away with the product i
   await h.waitFor(() => h.events.some((e) => e.type === 'mix_off' && e.projectId === projectId), 'nothing is left');
   expect([h.engine.snapshot().mixes, existsSync(m.folder!), left.map(isPidAlive)]).toEqual([[], false, [false, false]]);
 
-  const trace = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+  const trace = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
   process.env.GIT_TRACE2_EVENT = trace;
   try {
     for (const cmd of [{ type: 'get_mix' }, { type: 'start_mix' }, { type: 'update_mix' }] as const) await expect(mix(cmd)).rejects.toThrow('Switches is off for this project: turn it on in Settings first.');

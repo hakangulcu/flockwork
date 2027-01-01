@@ -401,14 +401,14 @@ it('knows the question as 2.1.357 draws it, at each width, and nothing that is o
   expect(otherIn(folder(`${lib}2`), own)).toBe(`${lib}2`);
   for (const more of ['Learn more: https://code.claude.com/docs/en/permission', `${address}/mcp`, 'Learn more: https://example.com', `${address} It starts hooks too.`]) expect(folderAsked(folder(lib, more), own), more).toBeNull();
 
-  const run = '/Users/me/orchestrator-real-test-3';
+  const run = '/Users/me/flockwork-real-test-3';
   const narrow = (rows: string[], bar = '│ ') => [' Trust this repository?', ...rows.map((r) => ` ${bar}${r}`), ` ${runs}`, ' Learn more', ...end('repository')];
-  const broken = [`${run}/repos/li`, 'b', 'Opened from /Users/me/orchestrator-real-tes', 't-3/worktrees/small-library/one-more-function'];
+  const broken = [`${run}/repos/li`, 'b', 'Opened from /Users/me/flockwork-real-tes', 't-3/worktrees/small-library/one-more-function'];
   const small = { repo: [`${run}/repos/lib`], cwd: [`${run}/worktrees/small-library/one-more-function`] };
   expect(folderAsked(narrow(broken), small)).toEqual(ok);
   expect(folderAsked(narrow(broken, ''), small)).toBeNull(); // a path that breaks has the bar
   expect(otherIn(narrow([...broken, '-2']), small)).toBe(`${small.cwd[0]}-2`);
-  expect(otherIn(narrow(broken.slice(0, 3)), small)).toBe('/Users/me/orchestrator-real-tes');
+  expect(otherIn(narrow(broken.slice(0, 3)), small)).toBe('/Users/me/flockwork-real-tes');
   expect(otherIn(narrow([broken[0]!, ...broken.slice(2)]), small)).toBe(`${run}/repos/li`);
 
   const tree = '/Users/me/run/worktrees/small-library/one-more-function';

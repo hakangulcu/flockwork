@@ -336,7 +336,7 @@ describe('what a summary may say of the work', () => {
   });
 
   it('waits for git only so long, and says what git did not', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-slow-git-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-slow-git-'));
     const before = process.env.PATH;
     // It hangs until its folder is gone. Without the limit of the whole, each question of the app's to git waits a minute.
     program(path.join(dir, 'git'), '[ "$1" = ls-files ] && exit 0\n[ "$1" = status ] && printf "## x\\0" && exit 0\nwhile [ -e "$0" ]; do sleep 0.2; done');
@@ -564,7 +564,7 @@ describe('Keep separate isolation wall', () => {
   }
 
   it('blocks list_chats, ask, ask_many, tell, interrupt, open_chat, manual move and handover in both directions, ends open questions with notes to both, and never blocks user messages', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-wall-test-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-wall-test-'));
     tmpDirs.push(dir);
     const home = path.join(dir, 'home');
     const dataDir = path.join(dir, 'data');
@@ -752,7 +752,7 @@ describe('Keep separate isolation wall', () => {
   });
 
   it('validates all apply_sharing targets before writing anything and persists consent per account if a later target fails', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-apply-batch-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-apply-batch-'));
     tmpDirs.push(dir);
     const home = path.join(dir, 'home');
     const dataDir = path.join(dir, 'data');
@@ -819,7 +819,7 @@ describe('Keep separate isolation wall', () => {
   });
 
   it('keeps walled chats out of fromUser notes, handOverMaster, startFreshChat/move briefs, and delivers closeWalledAsks failure notes regardless of chat creation order', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-wall-regressions-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-wall-regressions-'));
     tmpDirs.push(dir);
     const home = path.join(dir, 'home');
     const dataDir = path.join(dir, 'data');
@@ -1022,7 +1022,7 @@ describe('Keep separate isolation wall', () => {
 
   // A Work and a Personal account with a fake CLI. `tighten` turns the app-wide switch off: the wall goes up.
   async function wallWorld() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-wall-prompt-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-wall-prompt-'));
     tmpDirs.push(dir);
     const home = path.join(dir, 'home');
     const repoPath = path.join(dir, 'repo');

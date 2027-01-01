@@ -39,7 +39,7 @@ function setup(body: Record<string, unknown>, home = tempDir(), options: ClaudeA
       permissionMode: 'manual',
       readOnly: false,
       resumeSessionId: SID,
-      instructions: 'You are a chat in Orchestrator.',
+      instructions: 'You are a chat in Flockwork.',
       mcp: MCP,
       saveImage: images.saveImage,
       ...options,
@@ -303,7 +303,7 @@ describe('claude adapter', () => {
         // Nor what the chat is told, for the same reason.
         expect(args.join(' ')).not.toContain('You are a chat');
         const told = flag(args, '--append-system-prompt-file')!;
-        expect(fs.readFileSync(told, 'utf8')).toBe('You are a chat in Orchestrator.');
+        expect(fs.readFileSync(told, 'utf8')).toBe('You are a chat in Flockwork.');
         expect(fs.statSync(told).mode & 0o777).toBe(0o600);
       }
       expect(first.env.CLAUDE_CONFIG_DIR).toBe(path.join(home, '.claude-personal'));
@@ -689,7 +689,7 @@ describe('claude adapter', () => {
             },
           },
           assistant([{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'npm test' } }, { type: 'tool_use', id: 's2', name: 'Bash', input: { command: 'rm a' } }]),
-          { out: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', is_error: true, content: 'Exit code 1\n2 tests failed' }, { type: 'tool_result', tool_use_id: 's2', is_error: true, content: 'The user refused this in Orchestrator.' }] } } },
+          { out: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', is_error: true, content: 'Exit code 1\n2 tests failed' }, { type: 'tool_result', tool_use_id: 's2', is_error: true, content: 'The user refused this in Flockwork.' }] } } },
           { out: { type: 'system', subtype: 'commands_changed', commands: [{ name: 'compact', description: 'Free up context', argumentHint: '' }] } },
           { out: { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 1, post_tokens: 7 } } },
           result(),

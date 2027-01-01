@@ -38,7 +38,7 @@ function setup(body: Record<string, unknown>, options: CodexAdapterOptions = {})
       permissionMode: 'manual',
       readOnly: false,
       resumeSessionId: null,
-      instructions: 'You are a chat in Orchestrator.',
+      instructions: 'You are a chat in Flockwork.',
       mcp: MCP,
       saveImage: images.saveImage,
       ...more,
@@ -89,7 +89,7 @@ describe('codex adapter', () => {
     const rec = recorder(chat);
     chat.prompt('Go', [{ mimeType: 'image/png', data: png }]);
     const end = await rec.waitFor(ended);
-    expect(requests('thread/start')[0]).toMatchObject({ cwd: dir, model: 'gpt-big', developerInstructions: 'You are a chat in Orchestrator.', config: { 'mcp_servers.orch': { url: MCP.url, http_headers: MCP.headers, required: true } } });
+    expect(requests('thread/start')[0]).toMatchObject({ cwd: dir, model: 'gpt-big', developerInstructions: 'You are a chat in Flockwork.', config: { 'mcp_servers.orch': { url: MCP.url, http_headers: MCP.headers, required: true } } });
     expect(requests('turn/start')[0]).toMatchObject({ threadId: MAIN, effort: 'high', input: [{ type: 'image', url: `data:image/png;base64,${png}` }, { type: 'text', text: 'Go' }] });
     expect(items(rec.events)).toEqual([
       { type: 'thinking', text: 'Thinking' },

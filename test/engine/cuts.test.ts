@@ -128,7 +128,7 @@ async function run(seed: number): Promise<string[]> {
       await restarted(h.dataDir);
     },
     kill: async () => {
-      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
       killed.add(h);
       cpSync(h.dataDir, copy, { recursive: true });
       await restarted(copy);

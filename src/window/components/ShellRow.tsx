@@ -14,7 +14,7 @@ export const bridgeError = (e: unknown): string => (e instanceof Error ? e.messa
 // installed: what the lines call is there. other: the lines of the other setting are in the file too.
 export function ShellLine({ of, installed = true, other = false, onOn }: { of: ShellLinesOf; installed?: boolean; other?: boolean; onOn?(on: boolean): void }) {
   const shows = of === 'shows';
-  const bridge = window.orchestrator;
+  const bridge = window.flockwork;
   const [now, setNow] = useState<ShellLines | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);

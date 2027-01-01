@@ -30,7 +30,7 @@ interface Hub {
 }
 
 async function world({ gh = true, mergeLook = NO_FIRST_LOOK }: { gh?: boolean; mergeLook?: { firstMs: number; waitingMs: number; usualMs: number } } = {}) {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-pulls-')));
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'flockwork-pulls-')));
   roots.push(root);
   const dataDir = path.join(root, 'data');
   const file = path.join(root, 'github.json');

@@ -91,7 +91,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     isSecondaryGemini(account, home) && !fs.existsSync(geminiHome(account, home));
   const newChatDir = () => {
     if (options.configDir) fs.mkdirSync(options.configDir, { recursive: true, mode: 0o700 });
-    return fs.mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'orchestrator-chat-'));
+    return fs.mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'flockwork-chat-'));
   };
   const listModels = async (agy: string, account: Pick<Account, 'id' | 'configDir'>, cwd: string, signal?: AbortSignal) => {
     const listed = parseModels(await runCommand(agy, [...commandArgs, 'models'], { cwd, env: envFor(account), timeoutMs: 60_000, signal }));

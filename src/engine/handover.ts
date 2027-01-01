@@ -630,7 +630,7 @@ function fill(sections: Section[], maxBytes: number): string {
 
 const EXCERPT = 120; // lines of the transcript that can be shown as they are
 
-// Builds a bounded, factual summary from Orchestrator's own records for a chat starting a fresh session
+// Builds a bounded, factual summary from Flockwork's own records for a chat starting a fresh session
 // on another account or provider. Never invents facts.
 export function buildHandoverBrief(input: HandoverBriefInput, nameOf: (id: string) => string = (id) => id): string {
   const maxBytes = input.maxBytes ?? BRIEF_MAX_BYTES;

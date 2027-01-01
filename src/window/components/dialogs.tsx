@@ -1,7 +1,7 @@
 // The dialogs that start something: a chat, a task, a project, an import. Each asks one question, says in a sentence what will
 // happen, and keeps what is seldom chosen behind More choices.
 import { Fragment, useEffect, useRef, useState } from 'react';
-import type { OrchestratorBridge } from '../../main/bridge';
+import type { FlockworkBridge } from '../../main/bridge';
 import type { Account, Chat, Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { permissionLabel } from '../../shared/local';
 import { onlyAnswers } from '../../shared/ranks';
@@ -859,7 +859,7 @@ const folderName = (p: string) => p.split('/').filter(Boolean).pop() ?? '';
 
 // A project is a repository folder the chats work in: one found on this Mac, or any other from the folder picker.
 export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
-  bridge?: OrchestratorBridge;
+  bridge?: FlockworkBridge;
   run: Run;
   onClose(): void;
   onCreated(projectId: Id): void;

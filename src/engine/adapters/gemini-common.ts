@@ -66,7 +66,7 @@ const SAFE_GIT_KEY_RE =
   /^(user\.(name|email|useconfigonly)|init\.defaultbranch|pull\.(rebase|ff)|push\.(default|autosetupremote)|core\.(autocrlf|quotepath|ignorecase|filemode)|merge\.conflictstyle|rebase\.(autostash|autosquash)|diff\.(algorithm|colormoved)|branch\.sort|tag\.sort|fetch\.prune|rerere\.enabled)$/;
 
 export interface AppliedBooleanRecord {
-  prev: boolean | null; // null = key was absent before Orchestrator set it
+  prev: boolean | null; // null = key was absent before Flockwork set it
 }
 
 export interface AppliedSettingsRecord {
@@ -84,8 +84,8 @@ export interface ManagedManifest {
   hashes: Partial<Record<GeminiManagedKey, string>>;
   appliedSettings?: AppliedSettingsRecord;
   createdSettingsJson?: boolean;
-  links?: string[]; // relative paths under .gemini/ created by Orchestrator
-  setAside?: AsideItem[]; // original files/folders set aside to *.pre-share by Orchestrator
+  links?: string[]; // relative paths under .gemini/ created by Flockwork
+  setAside?: AsideItem[]; // original files/folders set aside to *.pre-share by Flockwork
   pending?: unknown; // write-ahead sharing plan persisted before filesystem mutations for crash recovery
 }
 
@@ -551,7 +551,7 @@ function readTextStrict(file: string, label: string): string | null {
 function syncRuleList(primaryList: string[], secondaryList: string[], prevApplied: string[]): { next: string[]; applied: string[] } {
   const prevSet = new Set(prevApplied);
   const primarySet = new Set(primaryList);
-  // Keep owner's own rules and still-active rules added by Orchestrator; drop rules Orchestrator added that primary no longer has.
+  // Keep owner's own rules and still-active rules added by Flockwork; drop rules Flockwork added that primary no longer has.
   const kept = secondaryList.filter((r) => !prevSet.has(r) || primarySet.has(r));
   const keptSet = new Set(kept);
   const next = [...kept];
@@ -759,7 +759,7 @@ function isSharedLink(realHome: string, agyHome: string, rel: string): boolean {
   }
 }
 
-// Removes shared-folder symlinks in <agyHome>/.gemini owned by Orchestrator that still point to ~/.gemini
+// Removes shared-folder symlinks in <agyHome>/.gemini owned by Flockwork that still point to ~/.gemini
 // (never touches real dirs, hooks, hand-made links not recorded in the manifest, or symlinks elsewhere).
 function unlinkSharedDirs(
   realHome: string,
@@ -1040,7 +1040,7 @@ export function syncSecondaryGeminiConfig(
 
   let linksDirty = false;
   try {
-    // Only unlink dirs Orchestrator owns (never touch hand-made links without a manifest or links from an unfinished pending apply).
+    // Only unlink dirs Flockwork owns (never touch hand-made links without a manifest or links from an unfinished pending apply).
     const unlinkScope: ReadonlySet<string> | 'legacy' | null =
       hasPending || manifestState.status !== 'ok'
         ? null
@@ -1358,7 +1358,7 @@ function snapshotSqlite(srcDb: string, tmpDst: string): void {
       // fall through to staged copy
     }
   }
-  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-gcopy-'));
+  const stageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-gcopy-'));
   try {
     const staged = path.join(stageDir, path.basename(srcDb));
     fs.copyFileSync(srcDb, staged);

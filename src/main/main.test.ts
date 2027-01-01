@@ -146,7 +146,7 @@ it('the page opens no window, goes to no other address, runs only its own script
 });
 
 it('of the pages outside the app only the two official ones open, each by its name: no address comes from the window', async () => {
-  const open = async (which: unknown, sender: object = page) => answers.get('orchestrator:open-page')!({ sender }, which);
+  const open = async (which: unknown, sender: object = page) => answers.get(CHANNELS.openPage)!({ sender }, which);
   for (const which of ['https://evil.test', 'file:///etc/passwd', 'constructor', '', undefined, ['claude']]) await expect(open(which)).rejects.toThrow('not a page');
   await expect(open('claude', {})).rejects.toThrow('Unknown sender');
   expect(browser).not.toHaveBeenCalled();

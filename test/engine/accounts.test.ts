@@ -17,7 +17,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
-const temp = () => (dirs.push(fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-accounts-'))), dirs.at(-1)!);
+const temp = () => (dirs.push(fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-accounts-'))), dirs.at(-1)!);
 const write = (file: string, text: string) => (fs.mkdirSync(path.dirname(file), { recursive: true }), fs.writeFileSync(file, text));
 const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
 

@@ -95,7 +95,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   const findCommand = () => findCli(options.command ?? 'claude', home);
   const newDir = () => {
     if (options.configDir) mkdirSync(options.configDir, { recursive: true, mode: 0o700 });
-    return mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'orchestrator-chat-')); // only the user can read it
+    return mkdtempSync(options.configDir ? path.join(options.configDir, 'chat-') : path.join(os.tmpdir(), 'flockwork-chat-')); // only the user can read it
   };
   const hooks = new HookServer();
   // The slash commands of a folder, for the map's "/" menu: a CLI with a screen does not list them, so one without is asked.

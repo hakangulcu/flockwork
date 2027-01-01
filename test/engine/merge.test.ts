@@ -14,7 +14,7 @@ let repo: string;
 let origin: string;
 let t: TaskBranch;
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-merge-')));
+  root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'flockwork-merge-')));
   ({ origin, repo } = makeRepo(root));
   git(repo, 'config', 'user.name', 'Test'); // the app's own merges use the repository's identity
   git(repo, 'config', 'user.email', 'test@example.com');

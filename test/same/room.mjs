@@ -270,7 +270,7 @@ export const processes = {
 
 // The process of the engine itself: a new one each time the app starts.
 export function engineStarts() {
-  const pid = processes.add({ command: 'orchestrator engine' });
+  const pid = processes.add({ command: 'flockwork engine' });
   Object.defineProperty(process, 'pid', { value: pid, configurable: true });
   return pid;
 }

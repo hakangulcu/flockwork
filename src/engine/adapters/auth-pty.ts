@@ -20,7 +20,7 @@ export function startAuthPty(
   size: { cols: number; rows: number } = DEFAULT_SIZE,
 ): AuthProcess {
   const { spawn: spawnPty } = loadPty();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-auth-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-auth-'));
   let exited = false;
   let cleaned = false;
   const cleanup = () => {

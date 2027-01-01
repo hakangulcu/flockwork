@@ -2,7 +2,7 @@
 import { NEXT } from '../state/pages';
 import { countOf, onlyFailed, waitsForHim } from '../counts';
 import { useEffect, useRef, useState } from 'react';
-import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
+import type { FlockworkBridge, NewBuild, NotesOff } from '../../main/bridge';
 import { usedAccount, type Account, type Chat, type Id, type Task } from '../../shared/protocol';
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
@@ -343,7 +343,7 @@ export function Tree(props: {
 }
 
 // The app found a newer build of itself. Dismissed, it stays away until a still newer one is ready or the app is started again.
-export function NewBuildBar({ bridge }: { bridge: OrchestratorBridge }) {
+export function NewBuildBar({ bridge }: { bridge: FlockworkBridge }) {
   const [build, setBuild] = useState<NewBuild | null>(null);
   const [dismissed, setDismissed] = useSession<string | null>('dismissedBuild', null);
   useEffect(
@@ -371,7 +371,7 @@ export function NewBuildBar({ bridge }: { bridge: OrchestratorBridge }) {
 }
 
 // macOS refused a notification: without this line the user would wait for one that never comes.
-export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
+export function NotesOffBar({ bridge }: { bridge: FlockworkBridge }) {
   const [why, setWhy] = useState<NotesOff | null>(null);
   const [dismissed, setDismissed] = useSession('dismissedNotesOff', false); // until the app starts again
   useEffect(() => bridge.onNotesOff(setWhy), [bridge]);

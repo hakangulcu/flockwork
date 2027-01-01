@@ -21,7 +21,7 @@ import {
 
 const tmpDirs: string[] = [];
 function makeHome(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-sharing-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-sharing-test-'));
   tmpDirs.push(dir);
   return dir;
 }
@@ -77,7 +77,7 @@ describe('sharing planner, writer, undo and recovery', () => {
     fs.writeFileSync(path.join(secondary, '.claude.json'), '{"oauth":"keep"}\n');
     fs.writeFileSync(path.join(secondary, 'projects', 'p1', 'chat.jsonl'), '{"msg":1}\n');
 
-    // Hand-made symlink to ~/.claude/sessions (not created by Orchestrator)
+    // Hand-made symlink to ~/.claude/sessions (not created by Flockwork)
     fs.symlinkSync(path.join(primary, 'sessions'), path.join(secondary, 'sessions'));
 
     const before = snapshotTree(secondary);

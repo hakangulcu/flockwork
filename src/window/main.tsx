@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
+import type { ConnectionInfo, FlockworkBridge } from '../main/bridge';
 import { PROTOCOL_VERSION } from '../shared/protocol';
 import { App, EngineDown } from './App';
 import { breatheTogether } from './calm/breath';
@@ -30,12 +30,12 @@ import './state/theme';
 
 declare global {
   interface Window {
-    orchestrator?: OrchestratorBridge;
+    flockwork?: FlockworkBridge;
   }
 }
 
 async function start() {
-  const bridge = window.orchestrator;
+  const bridge = window.flockwork;
   if (bridge) document.documentElement.classList.add('electron');
   tellTimesAs(bridge?.times);
   tellHome(bridge?.home);

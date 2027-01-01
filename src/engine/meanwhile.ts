@@ -532,7 +532,7 @@ export class MeanwhileWatch {
     if (usual && drivers.includes(`merge.${usual}.driver`)) return null; // it is for every file
     // By the environment, as a name can hold what `-c` would cut it at. `false`: its files stay in conflict.
     const config = gitConfig([...drivers.map((d) => [d, 'false'] as const), ['merge.renormalize', 'false']], process.env);
-    const objects = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-objects-'));
+    const objects = mkdtempSync(path.join(os.tmpdir(), 'flockwork-objects-'));
     try {
       const all = path.resolve(repo, (await git(repo, ['rev-parse', '--git-path', 'objects'], this.reads)).out);
       const env = { ...HERE, ...config, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(all) }; // quoted: it may hold a colon

@@ -3441,7 +3441,7 @@ describe('the last command of a turn that is over', () => {
     h.scripts.set('Chat', () => {
       for (const [i, [, code, more]] of ran.entries()) {
         h.proc('Chat').emit({ type: 'item', item: calls[i]! });
-        h.proc('Chat').emit({ type: 'item', item: { type: 'tool_result', callId: calls[i]!.callId, ok: !code, text: more?.refused ? 'The user refused this in Orchestrator.' : '', ...(code && !more?.refused ? { exitCode: code } : {}) } });
+        h.proc('Chat').emit({ type: 'item', item: { type: 'tool_result', callId: calls[i]!.callId, ok: !code, text: more?.refused ? 'The user refused this in Flockwork.' : '', ...(code && !more?.refused ? { exitCode: code } : {}) } });
       }
       return 'done';
     });
@@ -3731,7 +3731,7 @@ describe('a message that waits', () => {
       await h.close(true);
       h = await startHarness({ dataDir });
     } else {
-      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
       cpSync(dataDir, copy, { recursive: true });
       extra.push(h);
       h = await startHarness({ dataDir: copy });
@@ -3992,7 +3992,7 @@ describe('a message that waits', () => {
     h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Worker', message: 'the long job' })).text);
     await send('Lead');
     await h.waitFor(() => turnsOf('Lead')[0]?.result, 'a ticket');
-    const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+    const copy = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
     let copied = false;
     h.engine.onEvent((e) => {
       if (copied || e.type !== 'message' || e.message.text !== 'the long job' || e.message.status !== 'answered') return;
@@ -4123,7 +4123,7 @@ describe('a message that waits', () => {
   // The chat's next process is the real adapter with a fake CLI: what it sends is in the shape the CLI sends it. agy's
   // home is a folder of the test's own.
   function realCli(provider: 'claude' | 'gemini', turns: unknown[][], more: Record<string, unknown> = {}): (() => string[]) & { letAgentsEnd: () => void; brain: string } {
-    const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+    const home = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
     const brain = geminiBrainDir({ configDir: null }, home);
     const s = scenario(home, { sessionId: 's1', configOptions: [], turns, brain, ...more });
     const command = { command: process.execPath, commandArgs: [provider === 'claude' ? FAKE_CLAUDE : FAKE_AGY, s.file] };

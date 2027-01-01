@@ -1,4 +1,4 @@
-// What the preload script gives the window (window.orchestrator). Types and channel names only.
+// What the preload script gives the window (window.flockwork). Types and channel names only.
 
 export type ConnectionInfo =
   | { mode: 'engine'; port: number; token: string }
@@ -47,7 +47,7 @@ export type SetupPage = 'claude' | 'antigravity';
 // Of the product that runs for the page of Switches: its page in the user's browser, or its folder in Finder.
 export type ProductPlace = 'address' | 'folder';
 
-export interface OrchestratorBridge {
+export interface FlockworkBridge {
   times: string | undefined; // how this Mac writes times, as a locale (times.ts)
   home: string | undefined; // the user's home folder
   connection(): Promise<ConnectionInfo>;
@@ -80,27 +80,27 @@ export interface OrchestratorBridge {
 }
 
 export const CHANNELS = {
-  connection: 'orchestrator:connection',
-  running: 'orchestrator:running',
-  awake: 'orchestrator:awake',
-  unsaved: 'orchestrator:unsaved',
-  notify: 'orchestrator:notify',
-  needsYou: 'orchestrator:needs-you',
-  notesOff: 'orchestrator:notes-off',
-  reader: 'orchestrator:reader',
-  lastRun: 'orchestrator:last-run',
-  openChat: 'orchestrator:open-chat',
-  engineState: 'orchestrator:engine-state',
-  retryEngine: 'orchestrator:retry-engine',
-  useDemo: 'orchestrator:use-demo',
-  pickFolder: 'orchestrator:pick-folder',
-  openPage: 'orchestrator:open-page',
-  openProduct: 'orchestrator:open-product',
-  newBuild: 'orchestrator:new-build',
-  restart: 'orchestrator:restart',
-  orchCommand: 'orchestrator:orch-command',
-  shellLines: 'orchestrator:shell-lines',
-  zoomed: 'orchestrator:zoomed',
-  small: 'orchestrator:small',
-  pin: 'orchestrator:pin',
+  connection: 'flockwork:connection',
+  running: 'flockwork:running',
+  awake: 'flockwork:awake',
+  unsaved: 'flockwork:unsaved',
+  notify: 'flockwork:notify',
+  needsYou: 'flockwork:needs-you',
+  notesOff: 'flockwork:notes-off',
+  reader: 'flockwork:reader',
+  lastRun: 'flockwork:last-run',
+  openChat: 'flockwork:open-chat',
+  engineState: 'flockwork:engine-state',
+  retryEngine: 'flockwork:retry-engine',
+  useDemo: 'flockwork:use-demo',
+  pickFolder: 'flockwork:pick-folder',
+  openPage: 'flockwork:open-page',
+  openProduct: 'flockwork:open-product',
+  newBuild: 'flockwork:new-build',
+  restart: 'flockwork:restart',
+  orchCommand: 'flockwork:orch-command',
+  shellLines: 'flockwork:shell-lines',
+  zoomed: 'flockwork:zoomed',
+  small: 'flockwork:small',
+  pin: 'flockwork:pin',
 } as const;

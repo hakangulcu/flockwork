@@ -26,7 +26,7 @@ export function spanOf(span: Span, from = '', until = ''): { from: IsoTime | nul
 
 export function RecordDialog({ of, name, run, onClose }: { of: RecordOf; name: string; run: Run; onClose(): void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const bridge = window.orchestrator;
+  const bridge = window.flockwork;
   const [span, setSpan] = useState<Span>('7');
   const [from, setFrom] = useState('');
   const [until, setUntil] = useState('');

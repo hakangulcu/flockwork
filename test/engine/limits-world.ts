@@ -551,7 +551,7 @@ class World {
   async again(dies: boolean): Promise<void> {
     this.promises.quits();
     if (dies) {
-      const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
+      const copy = mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-'));
       cpSync(this.dirs.at(-1)!, copy, { recursive: true });
       this.life.over = true;
       const now = Date.now();
@@ -805,7 +805,7 @@ export async function play(code: Code, seed: number, steps = 30): Promise<Played
   const luck = luckOf(seed, 'steps');
   const w = new World(code, seed, luck.pick([20_000, 60_000, 300_000]));
   try {
-    await w.boot(mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-')));
+    await w.boot(mkdtempSync(path.join(os.tmpdir(), 'flockwork-test-')));
     if (luck.chance(0.8)) await w.cmd({ type: 'set_rules', rules: rules({ level: 'app' }, { mode: luck.pick(['order', 'most_weekly'] as const), accounts: ACCOUNTS.filter((a) => a.provider !== 'local' && luck.chance(0.8)).map((a) => accountId(w, a.name)) }) });
     for (const [name, account] of Object.entries(CHATS)) {
       await w.cmd({

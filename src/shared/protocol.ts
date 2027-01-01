@@ -80,7 +80,7 @@ export interface Account {
   testedVersion: boolean | null; // false: this CLI version is not one the app was tested with; null = not checked yet
 }
 
-// An account the user removed from Orchestrator: kept so Setup can offer "Add back" with its original id,
+// An account the user removed from Flockwork: kept so Setup can offer "Add back" with its original id,
 // configDir, name and look, and so old chats and rules match again when it returns.
 export interface RemovedAccount {
   id: Id;
@@ -2237,7 +2237,7 @@ export type WindowCommandBody =
   | { type: 'cancel_account_auth'; accountId: Id }
   // Runs the account's own CLI logout (window only). Refused if chats are running and stopRunning is false. Reply data: Account.
   | { type: 'sign_out_account'; accountId: Id; stopRunning: boolean }
-  // Unlists an account with no open chats from Orchestrator without deleting its folder or signing out.
+  // Unlists an account with no open chats from Flockwork without deleting its folder or signing out.
   | { type: 'remove_account'; accountId: Id }
   // Brings a removed account back with its original id, configDir, name and look. Reply data: Account.
   | { type: 'restore_account'; accountId: Id }
@@ -2335,7 +2335,7 @@ export interface AccountSharingChoices {
 
 export interface CapabilityDiskState {
   on: boolean;
-  linkedAlready: boolean; // symlink to primary folder not created by Orchestrator
+  linkedAlready: boolean; // symlink to primary folder not created by Flockwork
 }
 
 // The "My other chats" rule in a Claude account's CLAUDE.md.

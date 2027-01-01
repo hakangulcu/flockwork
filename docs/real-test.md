@@ -3,8 +3,8 @@
 For people who change the code. `npm test` uses fake CLIs. This test uses the real ones: fifteen chats on the cheapest models do small jobs in three small repositories, and at the end a check says whether the app showed the truth. It spends the limits of your accounts, so nothing runs it but you.
 
 ```bash
-npm run real-test -- --fake --dir ~/orchestrator-real-test-1                             # the whole of it with fake CLIs: no account, no quota
-npm run real-test -- --accounts ~/real-test-accounts.json --dir ~/orchestrator-real-test-2
+npm run real-test -- --fake --dir ~/flockwork-real-test-1                             # the whole of it with fake CLIs: no account, no quota
+npm run real-test -- --accounts ~/real-test-accounts.json --dir ~/flockwork-real-test-2
 ```
 
 The accounts file names two Claude accounts and one Gemini account, by name and folder only (`null` is the CLI's default folder):
