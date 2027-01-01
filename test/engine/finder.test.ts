@@ -281,12 +281,12 @@ it('counts for a task only what a session did since it came into it, and leaves 
   expect(await trail(first)).toEqual({ orders: [], checks: 0, notes: outside });
 
   clock += MINUTE;
-  h.scripts.set(name, () => 'Paid');
+  h.claude.skipForkFile = true; // the script writes what the CLI would, and before its turn is over: what comes later is from outside
+  h.scripts.set(name, (_p, { cwd }) => (session(h.chat(name).sessionId!, cwd, 'Pay them'), 'Paid'));
   await h.cmd({ type: 'send', chatId, text: 'Pay them' });
   await h.waitFor(() => h.turns.some((t) => t.result === 'Paid') && h.chat(name).state !== 'working', 'the turn');
   clock += MINUTE;
-  const { sessionId, cwd } = h.chat(name);
-  session(sessionId!, cwd, 'Pay them');
+  const { sessionId } = h.chat(name);
   await h.cmd({ type: 'remove_chat', chatId });
   clock += MINUTE;
   expect(await h.cmd({ type: 'continue_chat', accountId, sessionId: sessionId!, projectId, taskId: second })).toMatchObject({ id: chatId, taskId: second });
