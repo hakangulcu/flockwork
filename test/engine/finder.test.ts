@@ -2149,6 +2149,101 @@ it('adds a chat that only a command names under its caller, and says so when it 
   expect(messages()).toHaveLength(4);
 });
 
+describe('when agy answers the look for a called chat with an error', () => {
+  const HIDDEN = 'the words of agy';
+  const other = GEMINI.replaceAll('a', 'e');
+  const failed = (code: number) => Object.assign(new Error(HIDDEN), { code });
+  let log: string[];
+  let listed: number; // how often the app asked for the sessions
+  let caller: string; // the file of the chat that calls
+  // errors: of the first looks, and then none. alone: the code with which the second account answers each look.
+  const calls = async ({ errors, alone }: { errors: number; alone?: number }) => {
+    const dir = repo('code/app');
+    session('s-c', dir, 'Caller');
+    caller = fileOf('s-c', dir);
+    await open('s-c', dir);
+    [log, listed] = [[], 0];
+    await start({ log: (line) => void log.push(line), accounts: [...ACCOUNTS, { ...ACCOUNTS[2]!, name: 'Gemini Two', configDir: path.join(home, '.gemini-two') }] });
+    useAgy();
+    await h.waitFor(() => h.chat('Caller'), 'the caller');
+    const list = h.gemini.listExisting.bind(h.gemini);
+    h.gemini.listExisting = async (account) => {
+      if (account.name === 'Gemini Two') {
+        if (alone) throw failed(alone);
+      } else if (++listed <= errors) throw failed(-32603);
+      return list(account);
+    };
+    h.gemini.existing = [[GEMINI, 'Look at the plan'], [other, 'Count the tests']].map(([sessionId, title]) => ({ accountId: h.account('Gemini').id, sessionId: sessionId!, cwd: dir, title: title!, model: null, lastUsedAt: new Date(clock + MINUTE).toISOString(), openElsewhere: false }));
+  };
+  const run = (id: string, k: string, command: string, prompt: string, printed: string) => {
+    write(caller, commands(k, command));
+    agyLogOf(id, { type: 'USER_INPUT', content: prompt }, { type: 'PLANNER_RESPONSE', content: `Did: ${prompt}` });
+    write(caller, result(k, printed));
+  };
+  const script = (id: string, k: string, prompt: string) => run(id, k, 'python3 ~/agy-gemini/ask.py', prompt, `chat ${id}: done`);
+  const exchange = (prompt: string) => [['ask', prompt, 'answered'], ['answer', `Did: ${prompt}`, '']];
+  const failures = () => log.filter((l) => l.startsWith('looking for a called chat failed'));
+  const shown = async (...prompts: string[]) => {
+    await h.waitFor(() => messages().length >= prompts.length * 2, 'the exchanges');
+    await looks();
+    expect(chats().map((c) => c.name).sort()).toEqual(['Caller', ...prompts].sort());
+    for (const p of prompts) expect(h.chat(p).parentId).toBe(h.chat('Caller').id);
+    expect(exchanged()).toHaveLength(prompts.length * 2);
+    expect(exchanged()).toEqual(expect.arrayContaining(prompts.flatMap(exchange)));
+  };
+
+  it('shows each one at a later look, once', async () => {
+    await calls({ errors: 1 });
+    script(GEMINI, 'k1', 'Look at the plan');
+    script(other, 'k2', 'Count the tests');
+    await shown('Look at the plan', 'Count the tests');
+    expect(failures()).toEqual([expect.stringMatching(/ at listing the sessions of Gemini: Error -32603 \| /)]);
+    expect(log.join()).not.toContain(HIDDEN);
+  });
+
+  it.each([
+    ['at a later look', { errors: 1 }],
+    ['while another account is signed out', { errors: 0, alone: -32000 }],
+  ])('shows a run that printed no id %s', async (_, how) => {
+    await calls(how);
+    run(GEMINI, 'k1', 'agy -p "Look at the plan"', 'Look at the plan', 'Done.');
+    await shown('Look at the plan');
+    expect(failures()).toHaveLength(how.errors);
+  });
+
+  it('gives each one up after some tries, and says so', async () => {
+    await calls({ errors: Infinity });
+    script(GEMINI, 'k1', 'Look at the plan');
+    run(other, 'k2', 'agy -p "Count the tests"', 'Count the tests', 'Done.');
+    await h.waitFor(() => failures().filter((l) => l.includes('given up')).length === 2, 'the end of the tries');
+    const asked = listed;
+    await looks();
+    expect(listed).toBe(asked);
+    expect(chats().map((c) => c.name)).toEqual(['Caller']);
+  });
+
+  it('shows none twice when it broke off after the chat was on the map', async () => {
+    await calls({ errors: 0 });
+    const append = Store.prototype.appendTranscript;
+    const broken = new Set<string>();
+    const spy = vi.spyOn(Store.prototype, 'appendTranscript').mockImplementation(function (this: Store, chatId, at, item) {
+      if (item.type === 'note' && item.text.includes('Probably started by') && !broken.has(chatId)) {
+        broken.add(chatId);
+        throw new Error('database or disk is full');
+      }
+      return append.call(this, chatId, at, item);
+    });
+    try {
+      script(GEMINI, 'k1', 'Look at the plan');
+      run(other, 'k2', 'agy -p "Count the tests"', 'Count the tests', 'Done.');
+      await shown('Look at the plan', 'Count the tests');
+      expect(failures()).toEqual([expect.stringContaining(' at showing it: '), expect.stringContaining(' at showing it: ')]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 it('puts no chat under one whose command only named it', async () => {
   const [dir, other] = [repo('code/app'), repo('code/other')];
   const [before, during] = ['11111111-2222-4333-8444-555555555555', '66666666-2222-4333-8444-555555555555'];

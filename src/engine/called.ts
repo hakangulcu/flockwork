@@ -13,6 +13,7 @@
 //   file is left. It counts as called when it is the only session that began while the command ran and whose first prompt
 //   stands in that command. The same goes for one that a chat of the app started, and that was over before the engine
 //   looked again after a kill: it began since the command that was cut. Each command is looked for once, for good.
+// - A look that fails, as when agy answers with an error, is tried again with the next ones, TRIES times in all.
 import fs from 'node:fs';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, ExistingChat, Id } from '../shared/protocol.js';
@@ -33,6 +34,8 @@ const HEAD_BYTES = 64 * 1024;
 const BEGAN_SLACK_MS = 1_000; // a session file can give its times to the second
 const BEHIND_MS = 15_000; // a CLI that a command left running begins this soon after it
 const UNNAMED_CHECKS = 3; // so many times the finder looks first for a run that printed no id: it knows more of it
+const TRIES = 5; // of a look that fails
+const SIGNED_OUT = -32000; // what a CLI answers over ACP when its account is not signed in
 const PROMPT_SAYS = 10; // so many letters of a prompt say which command it stood in
 
 export interface CalledDeps {
@@ -84,7 +87,14 @@ interface Named {
   doubt: boolean;
 }
 
-interface Pending {
+// A look that may have to be tried again.
+interface Tried {
+  tries: number; // that failed
+  step: string; // what it was at last, for the log
+}
+const SHOWS = 'showing it';
+
+interface Pending extends Tried {
   chat: Chat;
   sessionId: string;
   calls: Named[];
@@ -92,6 +102,14 @@ interface Pending {
 }
 
 type Ran = Call & { command: string };
+
+// A run of one prompt that named no session.
+interface Unnamed extends Tried {
+  chat: Chat;
+  call: Ran;
+  checks: number;
+  look(u: Unnamed, listed: Map<Id, Promise<ExistingChat[]>>): Promise<void>;
+}
 
 const LEFT_BEHIND = /(?:^|[^&>|])&(?![&>\d])/; // `&` behind a command, not `&&`, `2>&1` or `&>`
 
@@ -103,7 +121,7 @@ const ignoredKey = (sessionId: string) => `not-called:${sessionId}`;
 
 export class CalledChats {
   private readonly calls = new Map<string, Ran>(); // chat and call id -> a command that runs a CLI
-  private unnamed: { chat: Chat; call: Ran; checks: number }[] = []; // runs of one prompt that are over and named no session
+  private unnamed: Unnamed[] = []; // that are over, or were cut by a kill
   private readonly pending = new Map<string, Pending>(); // chat and session -> what names the session, not looked at yet or not written since
   private readonly passed = new Map<string, Named[]>(); // those that did not start it: an earlier command may be read after them
   private end: (() => void) | null = null;
@@ -157,7 +175,7 @@ export class CalledChats {
         if (call && behind) call.behind = true;
         else if (call) call.to = Date.parse(at);
         this.deps.started.callOver(chat, item.callId, Date.parse(at), behind);
-        if (call && RUNS_PROMPT.test(running(call.command)) && !item.text.match(IDS) && !this.unnamed.some((u) => u.call === call)) this.unnamed.push({ chat, call, checks: 0 });
+        if (call && RUNS_PROMPT.test(running(call.command)) && !item.text.match(IDS) && !this.unnamed.some((u) => u.call === call)) this.unnamed.push({ chat, call, checks: 0, tries: 0, step: '', look: (u, listed) => this.showRun(u, listed) });
         if (call) this.found(chat, item.text, call, (id) => !RUNS_PROMPT.test(running(call.command)) || !new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(item.text));
       }
     }
@@ -179,7 +197,8 @@ export class CalledChats {
       for (const { by, callId, command, text, at } of fresh) {
         const chat = this.deps.chats().find((c) => c.id === by);
         if (!chat) continue;
-        await this.showBegun(chat, { command, text, at }, { callId, at, to: null, behind: true }, (began) => began >= at, (prompt) => cuts.some((c) => c.by !== by && c.text.includes(prompt)));
+        const look: Unnamed['look'] = (u, listed) => this.showBegun(u, { command, text }, (began) => began >= at, (prompt) => cuts.some((c) => c.by !== by && c.text.includes(prompt)), listed);
+        this.unnamed.push({ chat, call: { callId, command, at, to: null, behind: true }, checks: UNNAMED_CHECKS, tries: 0, step: '', look });
       }
     } catch (err) {
       this.deps.log(`looking for what a cut command started failed: ${appError(err)}`);
@@ -192,39 +211,66 @@ export class CalledChats {
     if (!due.length) return;
     this.unnamed = this.unnamed.filter((u) => !due.includes(u));
     const listed = new Map<Id, Promise<ExistingChat[]>>(); // many can be over at once
-    for (const { chat, call } of due) {
+    for (const u of due) {
       if (this.deps.closing()) return;
-      if (!this.deps.chats().includes(chat)) continue;
-      const others = [...this.calls.values()].filter((c) => c !== call);
-      await this.showBegun(chat, { command: running(call.command), text: plain(call.command), at: call.at }, call, (began) => canHaveStarted(began, call), (prompt, began) => others.some((c) => plain(c.command).includes(prompt) && canHaveStarted(began, c)), listed);
+      if (!this.deps.chats().includes(u.chat)) continue;
+      try {
+        await u.look(u, listed);
+      } catch (err) {
+        if (this.again(u, err)) this.unnamed.push(u);
+      }
     }
+  }
+
+  private showRun(u: Unnamed, listed: Map<Id, Promise<ExistingChat[]>>): Promise<void> {
+    const { call } = u;
+    const others = [...this.calls.values()].filter((c) => c !== call);
+    return this.showBegun(u, { command: running(call.command), text: plain(call.command) }, (began) => canHaveStarted(began, call), (prompt, began) => others.some((c) => plain(c.command).includes(prompt) && canHaveStarted(began, c)), listed);
+  }
+
+  // A look failed: is it tried again?
+  private again(t: Tried, err: unknown): boolean {
+    const again = ++t.tries < TRIES;
+    this.deps.log(`looking for a called chat failed${again ? '' : `, given up after ${TRIES} tries`}, at ${t.step}: ${appError(err)}`);
+    return again;
   }
 
   // Shows the session that this command began: the only one that began at a time that fits, and whose first prompt stands in
   // the command. others: another command can have begun it too. Rather none than a wrong one.
   private async showBegun(
-    chat: Chat,
-    { command, text, at }: { command: string; text: string; at: number },
-    call: Call & { command?: string },
+    u: Unnamed,
+    { command, text }: { command: string; text: string },
     when: (began: number) => boolean,
     others: (prompt: string, began: number) => boolean,
-    listed = new Map<Id, Promise<ExistingChat[]>>(),
+    listed: Map<Id, Promise<ExistingChat[]>>,
   ): Promise<void> {
+    const { chat, call } = u;
+    const broke = u.step === SHOWS; // the last try: the chat can be on the map already
     const accounts = this.deps.accounts().filter((a) => a.provider !== 'grok' && a.provider !== 'codex' && (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
     const fits: { e: ExistingChat; account: Account; prompt: string; began: number }[] = []; // also one that still runs: it can be the run
     for (const account of accounts) {
       if (!listed.has(account.id)) listed.set(account.id, this.deps.listExisting(account.id));
-      for (const e of await listed.get(account.id)!) {
+      u.step = `listing the sessions of ${account.name}`;
+      // Nothing began on an account that is not signed in: it does not keep the others from being looked at.
+      const sessions = await listed.get(account.id)!.catch((err: { code?: unknown }) => {
+        if (err?.code === SIGNED_OUT) return [];
+        throw err;
+      });
+      u.step = 'reading when a session began';
+      for (const e of sessions) {
         const prompt = plain(e.title);
-        if (Date.parse(e.lastUsedAt) < at || prompt.length < PROMPT_SAYS || !text.includes(prompt)) continue;
+        if (Date.parse(e.lastUsedAt) < call.at || prompt.length < PROMPT_SAYS || !text.includes(prompt)) continue;
         const began = await begun(this.deps.adapterOf(account)?.sessionFile?.(account, e.sessionId, e.cwd));
         if (when(began)) fits.push({ e, account, prompt, began });
       }
     }
     if (fits.length !== 1) return;
     const { e, account, prompt, began } = fits[0]!;
+    const here = broke && this.shownUnder(chat, e.sessionId);
+    if (here) return this.deps.started.called(chat, here, call, true);
     if (others(prompt, began) || e.openElsewhere || !this.deps.canTalk(chat, account.id) || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(chat, e.sessionId)) return;
-    const shown = await this.deps.show(chat, account, e.sessionId, e, true, call.command ?? command);
+    u.step = SHOWS;
+    const shown = await this.deps.show(chat, account, e.sessionId, e, true, call.command);
     if (shown) this.deps.started.called(chat, shown, call, true);
   }
 
@@ -232,7 +278,9 @@ export class CalledChats {
   offer(chat: Chat, sessionId: string): void {
     if (this.known(chat, sessionId)) return;
     const key = `${chat.id} ${sessionId}`;
-    this.pending.set(key, { chat, sessionId, calls: this.pending.get(key)?.calls ?? [], offered: this.deps.now() });
+    const p = this.pending.get(key) ?? { chat, sessionId, calls: [], tries: 0, step: '' };
+    p.offered = this.deps.now();
+    this.pending.set(key, p);
   }
 
   // A chat came into the app: nobody offers it any more, and what it calls itself is seen from now on.
@@ -278,7 +326,7 @@ export class CalledChats {
       if (inApp && (!doubt || (inApp.found && inApp.parentId === chat.id))) this.deps.started.called(chat, inApp, call, doubt);
       if (this.known(chat, sessionId)) continue;
       const key = `${chat.id} ${sessionId}`;
-      const p = this.pending.get(key) ?? { chat, sessionId, calls: this.passed.get(key) ?? [] };
+      const p = this.pending.get(key) ?? { chat, sessionId, calls: this.passed.get(key) ?? [], tries: 0, step: '' };
       this.passed.delete(key);
       const named = p.calls.find((c) => c.call.callId === call.callId);
       if (named) named.doubt &&= doubt;
@@ -299,6 +347,10 @@ export class CalledChats {
     return this.deps.found().some((c) => c.sessionId === sessionId && c.parentId === chat.id);
   }
 
+  private shownUnder(chat: Chat, sessionId: string): Chat | undefined {
+    return this.deps.chats().find((c) => c.found && c.sessionId === sessionId && c.parentId === chat.id);
+  }
+
   private known(chat: Chat, sessionId: string): boolean {
     return (
       chat.called?.some((x) => x.sessionId === sessionId) ||
@@ -312,57 +364,74 @@ export class CalledChats {
     this.checking = true;
     try {
       for (const [key, p] of [...this.pending]) {
-        const recent = (at: number) => this.deps.now() - at <= LOOK_MS;
-        const { chat, sessionId } = p;
-        p.calls = p.calls.filter((c) => recent(c.call.at));
-        const offered = p.offered !== undefined && recent(p.offered);
-        if ((!p.calls.length && !offered) || this.known(chat, sessionId) || chat.removedAt) {
-          this.pending.delete(key);
-          // Shown under it meanwhile: these are runs of it too.
-          const here = this.deps.chats().find((c) => c.found && c.sessionId === sessionId && c.parentId === chat.id);
-          if (here) for (const { call, doubt } of p.calls) this.deps.started.called(chat, here, call, doubt);
-          continue;
+        try {
+          await this.lookAt(key, p);
+        } catch (err) {
+          if (!this.again(p, err)) this.pending.delete(key);
         }
-        const owners: { account: Account; file: string; wroteAt: number }[] = [];
-        for (const account of this.deps.accounts()) {
-          const file = this.deps.adapterOf(account)?.sessionFile?.(account, sessionId, chat.cwd);
-          const st = file ? await fs.promises.stat(file).catch(() => null) : null;
-          if (st && (offered || p.calls.some((c) => st.mtimeMs >= c.call.at))) owners.push({ account, file: file!, wroteAt: st.mtimeMs });
-        }
-        const [owner] = owners;
-        if (!owner || owners.length > 1) {
-          this.unfit(key, p, (c) => c.doubt && !!c.call.to); // the command is over and has not run it, e.g. it only listed sessions
-          continue;
-        }
-        // Of all commands that name it, the first that can have run it. Those after it may have gone on with it.
-        const began = p.calls.some((c) => c.doubt) ? await begun(owner.file) : NaN;
-        const ran = (c: Named) => (c.doubt ? this.isUnder(chat, sessionId) || canHaveStarted(began, c.call) : owner.wroteAt >= c.call.at);
-        const calls = p.calls.toSorted((a, b) => a.call.at - b.call.at);
-        const first = calls.find(ran);
-        if (!first && !offered) {
-          if (!Number.isNaN(began)) this.unfit(key, p, (c) => c.doubt); // else its file does not say so yet
-          continue;
-        }
-        this.pending.delete(key);
-        if (!this.deps.canTalk(chat, owner.account.id)) continue;
-        const e = (await this.deps.listExisting(owner.account.id)).find((x) => x.sessionId === sessionId);
-        // removedChat, removedProject: the user took it out of the app.
-        if (e?.inAppChat || e?.removedChat || e?.removedProject || this.deps.closing() || this.known(chat, sessionId)) continue;
-        if (first) {
-          const runs = calls.slice(calls.indexOf(first)).filter((c) => c.doubt || ran(c));
-          const shown = await this.deps.show(chat, owner.account, sessionId, e, runs.every((c) => c.doubt), first.call.command);
-          if (shown) for (const { call, doubt } of runs) this.deps.started.called(chat, shown, call, doubt);
-          if (shown !== false) continue;
-        }
-        if (!e) continue;
-        chat.called = [...(chat.called ?? []), { accountId: owner.account.id, sessionId, title: e.name ?? e.title }];
-        this.deps.saveChat(chat);
       }
       await this.showUnnamed();
-    } catch (err) {
-      this.deps.log(`looking for called chats failed: ${appError(err)}`);
     } finally {
       this.checking = false;
     }
+  }
+
+  private async lookAt(key: string, p: Pending): Promise<void> {
+    const recent = (at: number) => this.deps.now() - at <= LOOK_MS;
+    const { chat, sessionId } = p;
+    p.step = 'reading its file';
+    p.calls = p.calls.filter((c) => recent(c.call.at));
+    const offered = p.offered !== undefined && recent(p.offered);
+    if ((!p.calls.length && !offered) || this.known(chat, sessionId) || chat.removedAt) {
+      this.pending.delete(key);
+      // Shown under it meanwhile: these are runs of it too.
+      const here = this.shownUnder(chat, sessionId);
+      if (here) for (const { call, doubt } of p.calls) this.deps.started.called(chat, here, call, doubt);
+      return;
+    }
+    const owners: { account: Account; file: string; wroteAt: number }[] = [];
+    for (const account of this.deps.accounts()) {
+      const file = this.deps.adapterOf(account)?.sessionFile?.(account, sessionId, chat.cwd);
+      const st = file ? await fs.promises.stat(file).catch(() => null) : null;
+      if (st && (offered || p.calls.some((c) => st.mtimeMs >= c.call.at))) owners.push({ account, file: file!, wroteAt: st.mtimeMs });
+    }
+    const [owner] = owners;
+    if (!owner || owners.length > 1) {
+      this.unfit(key, p, (c) => c.doubt && !!c.call.to); // the command is over and has not run it, e.g. it only listed sessions
+      return;
+    }
+    // Of all commands that name it, the first that can have run it. Those after it may have gone on with it.
+    const began = p.calls.some((c) => c.doubt) ? await begun(owner.file) : NaN;
+    const ran = (c: Named) => (c.doubt ? this.isUnder(chat, sessionId) || canHaveStarted(began, c.call) : owner.wroteAt >= c.call.at);
+    const calls = p.calls.toSorted((a, b) => a.call.at - b.call.at);
+    const first = calls.find(ran);
+    if (!first && !offered) {
+      if (!Number.isNaN(began)) this.unfit(key, p, (c) => c.doubt); // else its file does not say so yet
+      return;
+    }
+    // Only these are runs of it, also when this breaks off with the chat on the map already.
+    if (first) p.calls = calls.slice(calls.indexOf(first)).filter((c) => c.doubt || ran(c));
+    const runs = p.calls.length;
+    await this.showNamed(p, owner.account, first);
+    if (p.calls.length === runs) this.pending.delete(key); // else another command named it meanwhile
+  }
+
+  private async showNamed(p: Pending, account: Account, first: Named | undefined): Promise<void> {
+    const { chat, sessionId } = p;
+    const runs = [...p.calls];
+    if (!this.deps.canTalk(chat, account.id)) return;
+    p.step = `listing the sessions of ${account.name}`;
+    const e = (await this.deps.listExisting(account.id)).find((x) => x.sessionId === sessionId);
+    // removedChat, removedProject: the user took it out of the app.
+    if (e?.inAppChat || e?.removedChat || e?.removedProject || this.deps.closing() || this.known(chat, sessionId)) return;
+    if (first) {
+      p.step = SHOWS;
+      const shown = await this.deps.show(chat, account, sessionId, e, runs.every((c) => c.doubt), first.call.command);
+      if (shown) for (const { call, doubt } of runs) this.deps.started.called(chat, shown, call, doubt);
+      if (shown !== false) return;
+    }
+    if (!e) return;
+    chat.called = [...(chat.called ?? []), { accountId: account.id, sessionId, title: e.name ?? e.title }];
+    this.deps.saveChat(chat);
   }
 }
