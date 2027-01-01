@@ -92,8 +92,8 @@ const sqliteSays = (err: unknown): string | undefined => {
   return code === 'ERR_SQLITE_ERROR' ? errstr : undefined;
 };
 
-// An error of the app itself: what the system said, or its class and where in the code it happened. Any other message can
-// hold a value.
+// An error of the app itself: what the system said, or its class, its code and where in the code it happened. Any other
+// message can hold a value.
 export function appError(err: unknown): string {
   if (!(err instanceof Error)) return 'something that is not an Error was thrown';
   const { message, stack = '', code } = err as NodeJS.ErrnoException;
@@ -102,7 +102,7 @@ export function appError(err: unknown): string {
   const at = stack.indexOf(message); // the frames come after it, and it may hold lines that look like one
   const frames = at < 0 ? [] : stack.slice(at + message.length).split('\n').filter((l) => /^\s+at /.test(l));
   const name = ERROR_CLASS.exec(err.name)?.[0] ?? 'Error';
-  return [`${name}${/^[A-Z][A-Z0-9_]{2,40}$/.test(String(code)) ? ` ${code}` : ''}${said ? `: ${said}` : ''}`, ...frames.slice(0, 4).map((l) => l.trim())].join(' | ');
+  return [`${name}${/^(?:[A-Z][A-Z0-9_]{2,40}|-?\d{1,6})$/.test(String(code)) ? ` ${code}` : ''}${said ? `: ${said}` : ''}`, ...frames.slice(0, 4).map((l) => l.trim())].join(' | ');
 }
 
 // An uncaught error of the window, as its console says it; null for any other message.
