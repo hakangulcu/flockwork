@@ -15,6 +15,7 @@ export interface Shape {
   by: string; // which of our files reads it
   reads: Map<string, Field>;
   ignores: Set<string> | null;
+  onlyOf: ReadonlyMap<string, string>; // a field that only the results of one tool have -> that tool
 }
 export interface Known {
   kinds: ReadonlySet<string>;
@@ -23,12 +24,12 @@ export interface Known {
 
 const words = (text: string): string[] => text.split(/\s+/).filter(Boolean);
 
-function shape(by: string, reads: string, ignores?: string): Shape {
+function shape(by: string, reads: string, ignores?: string, onlyOf: Record<string, string> = {}): Shape {
   const fields = words(reads).map((word): [string, Field] => {
     const [, name, types, must, values] = /^(\w+):([a-z,]+)(!?)(?:=(\S+))?$/.exec(word)!;
     return [name!, { types: types!.split(','), must: must === '!', values: values?.split(',') ?? null }];
   });
-  return { by, reads: new Map(fields), ignores: ignores === undefined ? null : new Set(words(ignores)) };
+  return { by, reads: new Map(fields), ignores: ignores === undefined ? null : new Set(words(ignores)), onlyOf: new Map(Object.entries(onlyOf)) };
 }
 
 const HISTORY = 'claude-history.ts';
@@ -147,7 +148,7 @@ const STEP = 'type:string! status:string!=DONE,ERROR,CANCELED,RUNNING created_at
 const agy: Record<string, Shape> = {
   USER_INPUT: shape(LOG, `${STEP} content:string!`, 'step_index source media'),
   PLANNER_RESPONSE: shape(LOG, `${STEP} step_index:number! model:string! content:string thinking:string tool_calls:array`, 'source input_tokens cache_read_tokens output_tokens response_id'),
-  GENERIC: shape(LOG, `${STEP} content:string! error:string exit_code:number`, 'step_index source media'),
+  GENERIC: shape(LOG, `${STEP} content:string! error:string exit_code:number`, 'step_index source media', { exit_code: 'run_command', media: 'generate_image' }), // media: also read_file, but only of a picture
   SYSTEM_MESSAGE: shape(`${LOG}, gemini-agents.ts`, `${STEP} content:string!`, 'step_index source'),
   call: shape(LOG, 'name:string! args:object!', ''),
   'subagent file': shape('gemini-agents.ts', 'state:string! spawnStepIndex:number subagentDescriptor:object!', 'conversationId workspaceUris'),

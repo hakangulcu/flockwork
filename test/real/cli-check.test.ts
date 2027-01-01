@@ -100,12 +100,15 @@ const reply = says([{ type: 'text', text: 'my secret reply' }]);
 const CLAUDE_TURN = [prompt, call, result, reply];
 
 const step = (type: string, more: object) => ({ step_index: ++n, source: 'x', type, status: 'DONE', created_at: '2026-12-22T10:00:00Z', ...more });
-const AGY_TURN = [
+// A turn with two calls; the log gives their results in the same order, without their names.
+const agyTurn = (ofCommand: object) => [
   step('USER_INPUT', { content: 'my secret prompt' }),
-  step('PLANNER_RESPONSE', { model: 'secret-model', tool_calls: [{ name: 'secret_tool', args: { secret: '/Users/me/secret' } }] }),
+  step('PLANNER_RESPONSE', { model: 'secret-model', tool_calls: [{ name: 'secret_tool', args: { secret: '/Users/me/secret' } }, { name: 'run_command', args: {} }] }),
   step('GENERIC', { content: 'secret' }),
+  step('GENERIC', { content: 'secret', ...ofCommand }),
   step('PLANNER_RESPONSE', { model: 'secret-model', content: 'my secret reply' }),
 ];
+const AGY_TURN = agyTurn({ exit_code: 0 });
 
 it('says fine when both speak as the adapters expect, asks before a real turn, and --accept adds only a version that is not there', async () => {
   const { run, source } = mac({ claude: CLAUDE_TURN, agy: AGY_TURN });
@@ -157,6 +160,18 @@ it('does not say fine for what is only new, nor when there is too little to tell
   expect(code).toBe(2);
   expect(verdicts[0]).toBe('new things that we ignore: user.freshField (number): a new field, 2 of 2; assistant.freshField (number): a new field, 2 of 2');
   expect(verdicts[1]).toMatch(/^cannot tell yet/);
+});
+
+it('misses the exit code of agy only when a command came to its end', async () => {
+  const before = AGY_TURN.map((l) => ({ ...l, created_at: '1970-01-01T00:00:01Z' })); // the made-up agy was installed after that
+  const check = (ofCommand: object) => mac({ claude: CLAUDE_TURN, agy: [...before, ...agyTurn(ofCommand)] }).run();
+  const refused = await check({ status: 'ERROR' });
+  expect(refused.verdicts[1]).toMatch(/^cannot tell yet: .*GENERIC\.exit_code.* run one command/);
+  expect(refused.text).toMatch(/Not in these lines, so not checked: .*GENERIC\.exit_code/);
+  expect(refused.code).toBe(2);
+  const ended = await check({});
+  expect(ended.verdicts[1]).toMatch(/^broken: GENERIC\.exit_code: gone/);
+  expect(ended.code).toBe(1);
 });
 
 it('takes a field for gone that the versions before had in most files, and not one that is rare', async () => {
