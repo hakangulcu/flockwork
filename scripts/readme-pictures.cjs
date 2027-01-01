@@ -1,17 +1,21 @@
 // Takes the pictures of README.md and docs/interface.md from the built window with its demo data, in a hidden Electron window
 // (dark, 2x). Every name in them is made up. Run from the repository root, after "npm run build":
 //   node_modules/.bin/electron scripts/readme-pictures.cjs [home.png look-map.png ...]     without a name: all
+// look-terminal.webp is a loop: real presses of the mouse, filmed as they happen. It needs img2webp (on a Mac: brew install webp).
 // The times on them are those of now: at night, put the TZ of a place where it is day in front.
 // All are taken before any is written: if one fails, the old ones stay.
 
-const { app, BrowserWindow } = require('electron');
+const { execFileSync } = require('node:child_process');
+const { app, BrowserWindow, nativeImage } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { promisify } = require('node:util');
+const zlib = require('node:zlib');
 
 const ROOT = path.resolve(__dirname, '..');
 const INDEX = path.join(ROOT, 'dist', 'window', 'index.html');
-const TIMEOUT_MS = 120_000;
+const TIMEOUT_MS = 180_000;
 
 const tab = (n) => ({ key: String(n), mod: ['meta'] });
 const press = (name) => ({ js: `(() => { const b = [...document.querySelectorAll('.wings button')].find((x) => (x.ariaLabel || x.textContent).startsWith(${JSON.stringify(name)})); if (!b) throw new Error('Not on the map: ' + ${JSON.stringify(name)}); b.click(); })()` });
@@ -31,11 +35,16 @@ const LANDER = 'afar=lander&tasks';
 // day: the demo's day, as in the address of the window; see: words that must be on the page; browser: a window of the user's browser that
 // lies over the free place below the product of Switches, with a page of src/window/demo. The app opens that address there, and never in itself.
 const PICTURES = [
-  { file: 'look-map.png', day: LANDER, size: [1300, 860], steps: [tab(3)], see: 'Faults before launch' },
-  { file: 'look-terminal.png', day: LANDER, size: [1200, 780], steps: [tab(3), click('.wings-tabs > button', 'Softer landings'), press('Half the fuel · Implementer')], see: 'Home' },
-  { file: 'look-chat.png', day: LANDER, size: [1200, 780], steps: [tab(3), click('.wings-tabs > button', 'Rough ground'), press('Dodge a boulder · Implementer')], see: 'Wants to run a command' },
-  { file: 'look-move.png', day: LANDER, size: [1200, 780], steps: [tab(3), press('One engine out · Implementer'), click('.c-side button[title^="Its account"]', ''), click('[role=menuitem]', 'Account')], see: 'to another account' },
-  { file: 'home.png', day: LANDER, size: [1120, 800], steps: [], see: 'need you' },
+  { file: 'look-map.png', day: LANDER, size: [1440, 980], steps: [tab(3), click('.wings button', 'Fit')], see: 'Faults before launch' },
+  {
+    ...{ file: 'look-terminal.webp', day: LANDER, size: [1200, 780], steps: [tab(3), click('.wings-tabs > button', 'Softer landings')], see: 'Home' },
+    // What the mouse presses, and how long it waits before it goes there. The last press comes first too, before the film: so the loop
+    // closes, and its first picture shows the map and the terminal.
+    film: [[1000, '.s-views button', 'Chat'], [2300, '.s-views button', 'Terminal'], [900, '.c-side button', 'Close'], [200, '.wings button', 'Half the fuel · Fuel implementer']],
+  },
+  { file: 'look-chat.png', day: LANDER, size: [1280, 800], steps: [tab(3), click('.wings-tabs > button', 'Rough ground'), press('Dodge a boulder · Boulder implementer')], see: 'Wants to run a command' },
+  { file: 'look-move.png', day: LANDER, size: [1200, 780], steps: [tab(3), click('.wings-tabs > button', 'Softer landings'), press('One engine out · Engine implementer'), click('.c-side button[title^="Its account"]', ''), click('[role=menuitem]', 'Account')], see: 'to another account' },
+  { file: 'home.png', day: LANDER, size: [1120, 830], steps: [], see: 'need you' },
   { file: 'look-projects.png', day: LANDER, size: [1120, 860], steps: [tab(2)], see: 'Night mechanic' },
   { file: 'look-small.png', day: LANDER, size: [320, 700], steps: [], see: 'Dodge a boulder' },
   { file: 'look-agents.png', day: 'projects=agents', size: [1360, 860], steps: [tab(3)], see: '85 agents' },
@@ -75,7 +84,83 @@ async function putBrowser(app, { page, at }) {
   }
 }
 
-async function take({ file, day, size: [width, height] = [1440, 900], steps, browser, see }) {
+// One press after the other, as a film of [png, ms]. What nobody sees change is one picture.
+const ARROW = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="28" viewBox="0 0 20 28"><path d="M2 2v20l4.6-4.4 3 7.1 3.4-1.4-3-7H16.5Z" fill="#000" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>');
+const WAY_MS = 700; // from one button to the next
+const OPEN_MS = 900; // until what the last press opened stands still
+async function film(page, presses) {
+  const find = async (among, name) => {
+    const at = await page.executeJavaScript(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(among)})].find((x) => (x.ariaLabel || x.textContent).trim().startsWith(${JSON.stringify(name)}))?.getBoundingClientRect(); return b && [b.x + Math.min(b.width / 2, 60), b.y + b.height / 2]; })()`);
+    if (!at) throw new Error(`Not there: ${name}`);
+    return at.map(Math.round);
+  };
+  let at;
+  const move = (to) => {
+    at = to;
+    page.sendInputEvent({ type: 'mouseMove', x: Math.round(at[0]), y: Math.round(at[1]) });
+    return page.executeJavaScript(`document.getElementById('arrow').style.transform = 'translate(${at[0] - 2}px,${at[1] - 2}px)'`);
+  };
+  const down = () => ['mouseDown', 'mouseUp'].forEach((type) => page.sendInputEvent({ type, x: at[0], y: at[1], button: 'left', clickCount: 1 }));
+  const shots = [];
+  const shoot = async () => {
+    const t = Date.now();
+    const image = await page.capturePage();
+    const bits = image.toBitmap();
+    if (!shots.length || !shots.at(-1).bits?.equals(bits)) {
+      if (shots.length) shots.at(-1).bits = null;
+      shots.push({ t, bits, size: image.getSize(), packed: promisify(zlib.deflate)(bits, { level: 1 }) });
+    }
+    await sleep(Math.max(0, 80 - (Date.now() - t)));
+  };
+  const until = async (end, each) => {
+    while (Date.now() < end) {
+      await each?.();
+      await shoot();
+    }
+  };
+
+  await page.executeJavaScript(`(() => { const a = document.createElement('img'); a.id = 'arrow'; a.src = ${JSON.stringify(ARROW)}; a.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;pointer-events:none'; document.body.append(a); })()`);
+  await move(await find(...presses.at(-1).slice(1)));
+  down();
+  await sleep(2500);
+  for (const [wait, among, name] of presses) {
+    await until(Date.now() + wait);
+    const [from, to, t] = [at, await find(among, name), Date.now()];
+    await until(t + WAY_MS, () => {
+      const u = Math.min(1, (Date.now() - t) / (WAY_MS - 100));
+      const q = u * u * (3 - 2 * u);
+      return move([from[0] + (to[0] - from[0]) * q, from[1] + (to[1] - from[1]) * q]);
+    });
+    await move(to);
+    down();
+    await until(Date.now() + 400);
+  }
+  await until(Date.now() + OPEN_MS);
+  const end = Date.now();
+  const frames = [];
+  for (const [i, { t, size, packed }] of shots.entries()) {
+    const png = nativeImage.createFromBitmap(await promisify(zlib.inflate)(await packed), size).toPNG();
+    frames.push([png, (shots[i + 1]?.t ?? end) - t]);
+  }
+  return frames;
+}
+function loopOf(frames) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flockwork-loop-'));
+  try {
+    const args = frames.flatMap(([png, ms], i) => {
+      const name = path.join(dir, `${i}.png`);
+      fs.writeFileSync(name, png);
+      return ['-d', String(ms), '-lossy', '-q', '82', '-m', '6', name];
+    });
+    const out = path.join(dir, 'loop.webp');
+    execFileSync('img2webp', ['-loop', '0', '-kmin', '40', '-kmax', '120', ...args, '-o', out], { stdio: 'ignore' });
+    return fs.readFileSync(out);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function take({ file, day, size: [width, height] = [1440, 900], steps, browser, film: presses, see }) {
   const w = open(width, height, file);
   try {
     const page = w.webContents;
@@ -96,7 +181,7 @@ async function take({ file, day, size: [width, height] = [1440, 900], steps, bro
     if (browser) await putBrowser(page, browser);
     const seen = await page.executeJavaScript(`document.body.innerText.includes(${JSON.stringify(see)})`);
     if (!seen) throw new Error(`"${see}" is not on the page`);
-    return { file, png: (await page.capturePage()).toPNG() };
+    return { file, png: presses ? loopOf(await film(page, presses)) : (await page.capturePage()).toPNG() };
   } catch (e) {
     throw new Error(`${file}: ${e.message}`);
   } finally {
