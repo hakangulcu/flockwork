@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<!-- The product of ?switches=usual in the picture of the README: the page that the invented Moon lander shows at localhost:5173.
+     scripts/readme-pictures.cjs takes it as a page of its own; the app never opens it. A simulation, drawn by hand. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Moon lander</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;height:100vh;overflow:hidden;background:#07090d;color:#eceef1;font:13px/18px -apple-system,system-ui,sans-serif;position:relative}
+  svg{position:absolute;inset:0;width:100%;height:100%}
+  .top{position:absolute;inset:18px 22px auto;display:flex;justify-content:space-between;align-items:baseline}
+  .top b{font-size:16px;line-height:22px;font-weight:600}
+  .top span,dt{color:#a3abb5}
+  dl{position:absolute;left:22px;top:56px;margin:0;display:grid;gap:12px}
+  dt,dd{margin:0}
+  dd{font:600 22px/26px -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+  dd small{font-size:13px;font-weight:400;color:#a3abb5}
+  .bar{width:92px;height:4px;margin-top:5px;border-radius:2px;background:#262b33}
+  .bar i{display:block;width:52%;height:100%;border-radius:2px;background:#eceef1}
+</style>
+</head>
+<body>
+<svg viewBox="0 0 448 440" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+  <g fill="#cfd6df">
+    <circle cx="188" cy="62" r="1"/><circle cx="246" cy="98" r=".8"/><circle cx="214" cy="150" r="1.1"/><circle cx="318" cy="66" r=".8"/>
+    <circle cx="420" cy="172" r="1"/><circle cx="300" cy="128" r=".7"/><circle cx="162" cy="206" r=".8"/><circle cx="26" cy="246" r="1"/>
+    <circle cx="96" cy="262" r=".7"/><circle cx="404" cy="246" r=".8"/><circle cx="352" cy="196" r="1"/><circle cx="130" cy="118" r=".7"/>
+  </g>
+  <!-- the Earth, lit from the left -->
+  <circle cx="386" cy="96" r="20" fill="#12202f"/>
+  <path d="M386 76a20 20 0 0 0 0 40a28 28 0 0 0 0-40z" fill="#7fa9cf"/>
+  <!-- the rim, the hills, the ground -->
+  <path d="M0 322l38-20 34 10 46-34 40 22 30-8 44 24 52-14 46-30 40 18 34-12 44 26v138H0z" fill="#171b21"/>
+  <path d="M0 346q60-20 120-8t116 2 108-6 104 4v102H0z" fill="#252a31"/>
+  <path d="M0 372q90-12 180-4t268-2v74H0z" fill="#4a5059"/>
+  <path d="M0 372q90-12 180-4t268-2" fill="none" stroke="#7b828c" stroke-width="3"/>
+  <g fill="#3a4048">
+    <ellipse cx="66" cy="410" rx="44" ry="8"/><ellipse cx="398" cy="418" rx="34" ry="6"/><ellipse cx="214" cy="426" rx="22" ry="4"/>
+  </g>
+  <!-- the boulder that it steps aside for -->
+  <path d="M134 381l5-20 15-11 19 3 13 14 3 15z" fill="#69707a"/>
+  <path d="M134 381l5-20 15-11 7 1-9 13-3 17z" fill="#9aa1ab"/>
+  <!-- its way: down to the boulder, then aside to flat ground -->
+  <path d="M160 116C162 172 174 204 214 222" fill="none" stroke="#8d96a1" stroke-width="1.5" stroke-dasharray="2 6" stroke-linecap="round"/>
+  <path d="M270 312V362" fill="none" stroke="#eceef1" stroke-width="1.5" stroke-dasharray="2 6" stroke-linecap="round"/>
+  <path d="M232 373h76" stroke="#eceef1" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- the lander: two of its engines burn -->
+  <g transform="translate(262 246) rotate(4)">
+    <path d="M-15 36l5 26 5-26zM5 36l5 26 5-26z" fill="#f2b45c"/>
+    <path d="M-12.500 36l2.500 14 2.500-14zM7.500 36l2.500 14 2.500-14z" fill="#fff3d6"/>
+    <g stroke="#b9c0c9" stroke-width="2.500" stroke-linecap="round" fill="none">
+      <path d="M-24 16L-42 46M24 16L42 46M-22 28L-36 36M22 28L36 36"/><path d="M-49 46h14M35 46h14"/>
+    </g>
+    <path d="M-15 28h10l2 8h-14zM5 28h10l2 8H3z" fill="#737b86"/>
+    <path d="M-28 6h56v22h-56z" fill="#c79a4b"/><path d="M-28 6h20v22h-20z" fill="#e0b665"/>
+    <path d="M-20 6l-4-14 10-14h28l10 14-4 14z" fill="#d9dde2"/><path d="M-20 6l-4-14 10-14h8l-6 14 2 14z" fill="#f4f6f8"/>
+    <circle cx="6" cy="-8" r="5.500" fill="#1b2128"/>
+    <path d="M0-22v-10" stroke="#b9c0c9" stroke-width="2"/><circle cx="0" cy="-34" r="2.500" fill="#d9dde2"/>
+  </g>
+</svg>
+<div class="top"><b>Landing in Tycho</b><span>Engine 2 is out</span></div>
+<dl>
+  <div><dt>Height</dt><dd>34 <small>m</small></dd></div>
+  <div><dt>Speed</dt><dd>1.8 <small>m/s</small></dd></div>
+  <div><dt>Fuel left</dt><dd>52 <small>%</small></dd><div class="bar"><i></i></div></div>
+</dl>
+</body>
+</html>

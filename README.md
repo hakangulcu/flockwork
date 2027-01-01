@@ -1,135 +1,119 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/logo/dark.svg">
-    <img src="docs/logo/light.svg" alt="Flockwork" width="352">
+    <img src="docs/logo/light.svg" alt="Flockwork" width="320">
   </picture>
 </p>
 
-<p align="center"><b>All your Claude Code and Gemini chats on one live map.</b><br>A Mac app for people who run many of them at once.</p>
+<p align="center"><b>All your Claude Code and Gemini chats on one live map.</b><br>See who works for whom, answer who waits, and merge what is ready. A Mac app.</p>
 
-![A film of the app: four branches of one project grow to 13 chats and 54 agents on the map, then one branch from near, all projects side by side, a question answered on Home, and a merge](docs/flockwork.webp)
+![A film of the app, 36 seconds: the map of a project grows to 13 chats on three accounts, and their agents fill it; one task from near, where Gemini finds a fault in the work of Claude, and Claude fixes it; a question is answered on Home; a finished branch is merged](docs/flockwork.webp)
 
-*A real run with real chats on the cheapest models, cut short: 21 chats and 91 agents, in under three minutes. The projects in the film and in all pictures are invented.*
+*A real run on three accounts with the cheapest models: five minutes, cut to 36 seconds. It followed a script, the projects are invented, and the two task names were added in the cut.*
 
-## Why I built it
+*The pictures below show the app with invented data. The terminal and the browser window in them are drawn.*
 
-I run many Claude Code and Gemini chats at the same time, and I lost track of them: who works for whom, who is stuck, who waits for me. I could not find a terminal that showed this in a way I liked to look at, so I built one for myself.
+## Why
 
-I watch my own Claude and Gemini chats with it every day, on my own Mac. Nothing is hosted: there is no server, no sign-up and no paid version. You run it from source on your Mac, with the accounts that you already have. Maybe it fits you too.
+You start ten chats, and they start agents of their own. One has waited an hour for a "yes". One failed. One says "done" and left a case out. One account is used up. In ten terminal tabs you find out late.
 
-## Is it for you?
+I built Flockwork because I lost track of my own chats, and I use it every day. If you work with one chat at a time, a terminal is all you need.
 
-**Yes, if** you keep five, ten or more chats open, if your chats start agents, if you work with several accounts, or if you keep finding a chat that waited an hour for one "yes".
+## Every chat on one map
 
-**Not yet, if** you work with one chat at a time (a terminal is all you need), if you are not on a Mac, or if you want an installer.
+Lines lead to the chats that you gave work to, on to the chats they lead, and to the agents of each one. What two chats write to each other stands between them. You see chats from your terminals and from the Claude app there too, without importing anything.
 
-## At a glance
+![The map of the project Moon lander: 25 chats, most of them in six tasks side by side, and 60 agents at work. On the lines between the chats stand their words: a Gemini reviewer found a fault, a question waits for its answer, and two answers went from one task to another. In Rough ground a chat asks for permission, in Upgrades one failed, and in Faults before launch one chat has five jobs of agents](docs/look-map.png)
 
-- [The map](#the-map): who works for whom, live, and what they write to each other.
-- [Home](#home): everything that waits for you, from all projects, answered in one place.
-- [All projects](#all-projects): every project as a column, side by side.
-- [Branches](#a-branch-and-its-worktree): each has a worktree of its own, and one chat that writes its code.
-- [You may not have heard](#you-may-not-have-heard): what an agent did or warned of, and nobody told you.
-- [GitHub's answers](#githubs-answers): failed checks, reviews and comments, in the branch they belong to.
-- [Meanwhile](#meanwhile): who else changes the same files, and whether that would conflict.
-- [Switches](#switches): try the ready branches together in one running product, before you merge.
-- [Build both](#build-both-then-choose): cannot choose between A and B? See both, keep one.
-- [Who heard this?](#when-you-told-a-chat-something-wrong): which chats have a wrong sentence, and one correction for all.
-- [Several accounts](#several-accounts): work and private side by side, with what is left of each limit.
-- [Night mode](#night-mode): the chats go on while you sleep, and Home says what happened.
-- [The small window](#the-small-window): a narrow list beside your editor.
+- **Tasks** are small maps of their own on one open ground. Make one with **New task** and drag its name to where you want it, or press **Sort into tasks**, and a small Claude model suggests them. **Tidy up** puts all in order again.
+- **Zoom** as far as you like. It is the same map at every size: from afar you see who needs you, from near what each one does.
+- **Jobs.** When a chat sends five agents to five branches, each one is a line of its own, with how it ended and its pull request.
 
-## What you see
+## Press a chat, and you are in its terminal
 
-### The map
+It is the real one: Claude Code or `agy`, beside the map, and you type there. **Chat** at the top, or `⌘T`, shows the same chat as a talk that reads easily; **Terminal**, or `⌘T` again, brings you back.
 
-It shows one project, live. Lines lead from you to the chats you gave work to, and on to the chats and agents that work for them. What two chats write to each other stands on the line between them. Orange is Claude, blue is Gemini, yellow waits for you, red failed.
+![The task Softer landings on the map, and at the right the terminal of Fuel implementer, a Claude Code chat that runs six agents. The mouse presses Chat, and the same work stands there as a talk; it presses Terminal, and the terminal is back; then it closes the chat and opens it again from the map](docs/look-terminal.webp)
 
-![The map of the project Mosstrail: you, a code guide and four branches, each with a lead and its team; 11 of 13 chats and 54 agents at work, with the words they write to each other on the lines](docs/flock-map.png)
+You can go on starting chats in your own terminal. Press **Add them** once in **Settings > Chats**, and the app shows the real terminal of these chats too, in every terminal window that you open after that. There you only look; you type where you started them.
 
-**Go near** and read what each one does: who asked for what, and what came back. Press a chat, and its agents show with their names and what each one does.
+## One page for everything that waits for you
 
-![The branch Offline maps from near: its lead, its implementer and its reviewer; beside the reviewer its five agents by name, each with what it does now, and what a sixth one found](docs/flock-task.png)
+**Home** collects questions, permissions, failures and new results from all projects and accounts. You answer there.
 
-### Home
+![Home: four chats need you. One wants to run a command, with Allow and Deny; one asks whose words come first, with two answers; one failed, with Restart. Beside them four new results, two of them ready to merge, and under Noticed a command that failed five times in a row](docs/home.png)
 
-It collects what needs you from all projects: questions, permissions, suggested branches and crashes. You answer right there. Chats that went silent stand on their own below. Beside it stand the results since you last looked, and what the app noticed by itself, such as a branch that is busy without progress.
+- **It says what goes wrong while a chat works**: the same command failed three times, a command runs for more than an hour, a test was switched off, an agent ended without a report. It reads that from what the chats do, and asks no model.
+- **It says how the work stands**, with the same words on every page: "Ready to merge", "Ready to merge, no test run was seen", "Not ready: 2 checks failed".
 
-![Home: the chat Running coach asks what the plan should do after a missed run, with three answers to choose from; beside it three new results and what is at work, each with how many of its agents finished](docs/flock-home.png)
+**All projects** shows the same for every project at once, with a strip of the day.
 
-### All projects
+![All projects: Moon lander, Live interpreter and Night mechanic side by side, each with how many chats ask, failed or work, a strip that shows when they worked, and what waits for you](docs/look-projects.png)
 
-They stand side by side, each with how it goes, a strip of the day that shows when its chats were at work, and what came of it.
+## What your agents did not tell you
 
-![All projects: Mosstrail, Suppershelf, Starporch and Joglark side by side, 15 chats and 66 agents at work; in Joglark a chat waits for an answer](docs/flock-projects.png)
+An agent drops a case or takes out a test, and you read only "done". So before you merge, Sonnet compares the reports and the change with what you were told. What is missing stands above the change, with the line that shows it.
 
-## Before you merge
+![The branch One engine out: ready to merge, with 3 things you may not have heard. Two dead engines are not handled, with the line of code; a test for a slope was taken out; it was never tried with dust on the camera](docs/look-unheard.png)
 
-### A branch and its worktree
+It also looks at branches that a Claude chat pushed by itself, and at work of agents that ended without a push. A chat can ask first: tell it to run [`flockwork unheard`](docs/interface.md#flockwork-unheard-for-a-chat-that-leads-work) before it asks you for the merge.
 
-Each branch has a worktree of its own, and one chat that writes its code. The others plan, read and review. The branch says what came out, what was checked and what went wrong, and it says so when not all tests were run. You read the change there and write comments on its lines. Then you press **Merge**; in a project with a remote you press **Push** and open the pull request, also in the app ([more](docs/chats-and-tasks.md#branches-and-git)).
+**It misses some.** On 58 finished branches of this project it found 7 or 8 of 11 clear warnings. [How it works, and how good it is](docs/chats-and-tasks.md#what-an-agent-warned-of-or-did-and-you-may-not-have-heard)
 
-### You may not have heard
+## Several accounts, one team
 
-Agents do things and do not say so. One leaves a case out, takes a test away or makes up a value, and its report says only "done". Another does warn "never tried with a real card", but only the chat that leads it reads that, and tells you "it is ready".
+A chat on your work account can ask one on your private account, or let Gemini review what Claude wrote. You see what is left of each account, and move a chat before its limit stops it. If you allow it, chats move by themselves when a limit is used up. You can also [keep an account apart](docs/setup-and-accounts.md#accounts) from all others.
 
-So when a branch is ready, the app lets Sonnet compare the reports and the change with what you were told. What you seem not to have heard stands at the top of the branch, below **Merge**: a warning in the agent's own words, or what an agent did without a word, with the line that shows it. You send it back, ask the chat that leads, or press **I know**.
+![The dialog "Move Engine implementer to another account": Claude Work has 58% of its 5 hours left, Gemini 26% of its week; the whole conversation goes with it](docs/look-move.png)
 
-![The branch Refunds over two cards: below its first line with Merge into main, part of a refund is dropped without an error, a test was taken out, and it was "never tried for real", each with where it stands and what you can do about it](docs/look-unheard.png)
+## Try the work before you merge it
 
-It is on by default and uses some of your limits: about $0.30 at list price for a usual branch, at most 20 times a day. It works where a Claude chat leads the branch. It also looks at each other branch that a Claude chat pushes, also one outside the app, and says what it found on the card of that chat and on Home. **It misses some**: on 58 finished branches of this project it found 7 or 8 of the 11 clear warnings that nobody had passed on. That number is for warnings in reports; for what was done without a word the trials are still small, and the docs have the numbers. When no line stands here, there may still be something ([more](docs/chats-and-tasks.md#what-an-agent-warned-of-or-did-and-you-may-not-have-heard)).
+Each branch has a worktree of its own, and one chat that writes its code. **Switches** put the ready branches together in one running product. Look at it in your browser, switch off what you do not like, and merge the rest. In a project with a remote the app pushes the branches instead, and you open the pull requests from there.
 
-### GitHub's answers
+![Switches: four branches of the Moon lander are on, and Softer touchdown does not fit, because it changed the same file as Half the fuel; beside them the lander runs in a browser](docs/look-switches.png)
 
-Once the pull request is open, its checks, reviews and open comments show in the branch. You choose which failed checks and comments the implementer gets; it gets none by itself. The app never merges on GitHub ([more](docs/chats-and-tasks.md#branches-and-git)).
+## More that helps
 
-### Meanwhile
+<details><summary><b>What GitHub says</b>: failed checks, reviews and comments in the branch they belong to, and who else changes the same files</summary>
 
-Who else changes the same files: a pull request on GitHub, another branch of yours, or a commit that came into the base. Git says whether that would conflict, for what is committed. You see it while the work still goes on ([more](docs/chats-and-tasks.md#branches-and-git)).
+You choose what goes back to the chat that writes the code.
 
-![The branch Refunds in two parts, open over Home: 2 checks of pull request 212 failed on GitHub, mira-k asked for changes, and 4 comments are open; below that, pull request 214 of mira-k would conflict, because both change split.ts](docs/look-github.png)
+![The branch Engine out on a slope: 2 checks failed on GitHub, mira-k asked for changes, and another pull request would conflict](docs/look-github.png)
 
-### Switches
+</details>
 
-They put the ready branches of a project together in one running product, before anything is merged. You look at it in your browser and switch off what you do not like. One press then merges, or pushes, exactly what is on ([more](docs/chats-and-tasks.md#branches-and-git)).
+<details><summary><b>Build both</b>: a chat asks "A or B?", and you do not know</summary>
 
-![Switches: four of six ready branches are on, and Small cart does not fit while Dark mode is on; beside them the product runs at localhost:5173; below them Merge 4 into main](docs/look-switches.png)
+The chat builds one, and a copy of it the other. You compare them and keep one. Both use your limits.
 
-### Build both, then choose
+![Legs or airbags? Both answers finished, side by side: what came out, the tests, the changed files, and Keep this one below each](docs/look-both.png)
 
-The Claude chat that writes a branch's code asks "A or B?", and you do not know. It builds the one, and a copy of it builds the other. Both use your limits. You look at both side by side and keep one ([more](docs/chats-and-tasks.md#both-answers-of-a-question)).
+</details>
 
-![The question "Dialog or side panel?", with both answers finished side by side: what came out, the tests, 4 changed files against 9, and "Keep this one" below each](docs/look-both.png)
+<details><summary><b>Who heard this?</b> You told a chat something wrong, and it told others</summary>
 
-## When you told a chat something wrong
+Right-click the sentence. The map shows who has these words and how they got there, and you correct all of them at once. It finds the same words, not the same thing said differently.
 
-It told others, and now it has spread. Right-click the sentence and ask **Who heard this?**: the map shows which chats have it, which may have it, and how it got there. You write the correction once, for all that you tick. The app looks for the same words, not for the same thing said differently ([more](docs/interface.md#who-heard-this)).
+![The map for the words "5 m/s": three chats have them, one may have them, with the way they went](docs/look-heard.png)
 
-![The map lit for the words "14 days": whole lines lead to the chats that have them, broken lines to those that may; at the right where each got them, and a field for the correction](docs/look-heard.png)
+</details>
 
-## If you run swarms
+<details><summary><b>Many agents</b>: teams, and the names of those that went silent</summary>
 
-![A chat with 85 agents at work in two teams; only the agents that went silent have their names](docs/look-agents.png)
+Before one turn of a Claude chat starts its 100th agent, the app asks you.
 
-- **You see every agent**, also the agents of agents, and which ones went silent.
-- **It asks before it gets out of hand.** When one turn of a Claude chat is about to start its 100th agent, or chats write to each other in circles, the app asks you once before it goes on.
-- **Chats ask each other**, also across projects and accounts, as far as your settings allow. A chat that knows the code can answer for several branches.
+![A chat with 85 agents in two teams; the ones that went silent stand there by name](docs/look-agents.png)
 
-The app does not lead your swarm. You and your chats do; it shows you what is going on and brings you the questions.
+</details>
 
-### Several accounts
-
-They work side by side. You see what is left of each limit, and the app can move a chat to another account when one is used up. **Keep it separate from the other accounts** walls an account off, for example your work account from your private one ([more](docs/setup-and-accounts.md#accounts)).
-
-### Night mode
-
-It lets the chats go on while you sleep. It does not stop to ask whether a swarm may go on, takes up work that a limit cut, starts up to 20 branches that your chats suggest, and keeps the Mac awake. It presses no **Allow** and merges nothing. In the morning Home says what it did ([more](docs/chats-and-tasks.md#messaging-between-chats)).
-
-## The small window
-
-`⌘B` makes the window a narrow list beside your editor: who needs you, what is finished, who is at work ([more](docs/interface.md#the-small-window)).
-
-<img src="docs/look-small.png" width="300" alt="The small window: two chats need you, four results, four chats at work">
+- **Your own terminal**: [`flockwork claude`](docs/interface.md#the-flockwork-command-a-chat-in-your-own-terminal) or `flockwork agy` opens a chat there and in the app at once. **Continue here** goes on in the app with a chat that you started outside it.
+- **Messages**: one quiet line shows who wrote to whom last. A press lists all of them, with the answers and who still waits.
+- **Night mode**: chats go on while you sleep. It presses no **Allow** and merges nothing, and Home says what happened.
+- **Runs from scripts**: when a chat starts `claude -p` or `agy -p`, also in the background, that run shows under it.
+- **Small window**: `⌘B` makes the app a [narrow list](docs/interface.md#the-small-window) beside your editor.
+- **Local models**: a model on your Mac (Ollama) can answer the other chats. It gives no work.
+- **Search**: `⌘K` finds chats, agents, branches and words in them.
+- **Light**: with 18 played chats at work, 16 of them outside the app, it took about a fifth of one core on my Mac, and about 1 % at rest (31 December 2026).
 
 ## Try it
 
@@ -139,49 +123,39 @@ You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, instal
 git clone https://github.com/hakangulcu/flockwork.git
 cd flockwork
 npm install
-npm run app -- --demo    # look around first, with invented data: nothing runs, nothing is spent
+npm run app -- --demo    # look around with invented data: nothing runs, nothing is spent
 npm run app              # the app with your own chats
 ```
 
-The first start also downloads Electron (about 100 MB). Then the app lists the chats that are open on this Mac and offers **Set up accounts**.
-
-To update: `git pull && npm install && npm run open`. If the app was open, press **Restart** in its window.
-
-## What else it does
-
-- **Chats from your terminals** and from the Claude app show by themselves, read only: you answer them where they are open. **Continue here** goes on with one in the app. It then runs in **Auto**: it does not ask you before each command.
-- **`flockwork claude`** or **`flockwork agy`** opens a chat in your terminal and in the app at once ([more](docs/interface.md#the-flockwork-command-a-chat-in-your-own-terminal)).
-- **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
-- **Search** (`⌘K`) finds chats, agents, branches and any word in them. The button at the left of the top bar (`⌘F`) shows the list of all chats; on the map of a project it folds to a strip of their signs.
+The first start also downloads Electron (about 100 MB). To update: `git pull && npm install && npm run open`.
 
 ## What it does not do
 
-- It is not a sandbox. A new chat starts in **Auto** unless you choose **Ask first**. Chats that only read have no edit tools, or the app refuses them (Gemini without a screen), but their shell commands and your own MCP servers can still change files. Chats are told not to push unless you allow it in Settings.
-- It does not install `claude` or `agy`, does not store passwords or tokens, and does not handle billing.
-- Codex and Grok are not supported. The code has groundwork for both, and it is switched off.
-- The map does not fold areas. **Settings > Look > Earlier look** does.
+- **It has no installer.** You run it from source, on a Mac only.
+- **It works with Claude Code and Gemini only.** The code for Codex and Grok is switched off.
+- **It is not a sandbox.** New chats start in **Auto**, which does not ask you before each command. Choose **Ask first** if you want that. Chats that only read can still change files with a shell command.
+- **It does not lead your chats.** You and your chats do. There is no limit on what they spend, so keep an eye on what is left.
 
 ## Your data
 
-All of it stays on your Mac. Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of branches in `~/.orchestrator/worktrees`: both folders have the app's earlier name. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal. The app asks your project's remote and GitHub about new commits and pull requests, with your own `git` and `gh`. By itself it asks a model only for what you may not have heard: Sonnet, on the account of the Claude chat that leads the branch, that pushed it, or that let agents work without one. It gets the reports, what you wrote and were told, the change and the commands of that work. You can switch that off in **Settings > Chats**. Only when you press **Sort into tasks…** it also asks Haiku, on one of your Claude accounts, with the names and first orders of the chats that are in no task.
+There is no server, no sign-up and no telemetry. What the app keeps stays on your Mac, and it stores no passwords or tokens. Your chats talk to Anthropic and Google through your own `claude` and `agy`, and the app asks GitHub with your own `git` and `gh`. Before you press **Trust** for a project, the app runs nothing of its repository.
 
-Before you press **Trust** for a project, the app runs nothing of its repository. A Claude or Gemini chat on its own screen asks you there by itself, unless you trusted the folder in that CLI before. In a project folder without a git repository of its own the app asks for your trust itself, before a Claude chat starts. **Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account the app brings that account's [safety files](docs/setup-and-accounts.md#accounts) up to date by itself. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
+**What the app asks a model by itself:** only what you may not have heard. That question gets the reports, your words, the change and the commands of that work. It runs on the Claude account of the chat that leads it, costs about $0.40 at list price for a usual branch, and runs at most 20 times a day. You can change that number or switch it off in **Settings > Chats**.
+
+[Where everything lies, and how to remove it](docs/setup-and-accounts.md#where-your-data-lives)
 
 ## Docs
 
-- [Setup, accounts, data and removal](docs/setup-and-accounts.md)
-- [Screens, agents, chats from terminals, shortcuts](docs/interface.md)
+- [Screens, map, terminals and shortcuts](docs/interface.md)
 - [How chats, branches and git work](docs/chats-and-tasks.md)
-- [A record of the work, as files](docs/record.md)
-- [Company rules: limits that only an administrator can change](docs/company-rules.md)
-- For people who change the code: [the real test](docs/real-test.md), [the show run](docs/show-run.md), [the load test](docs/load-test.md), [does the engine still do the same?](docs/same.md), [Codex, switched off](docs/codex.md)
+- [Setup, accounts, data and removal](docs/setup-and-accounts.md)
+- [A record of the work, as files](docs/record.md), and [company rules](docs/company-rules.md)
+- For people who change the code: [AGENTS.md](AGENTS.md), [the real test](docs/real-test.md), [the show run](docs/show-run.md), [the load test](docs/load-test.md), [does the engine still do the same?](docs/same.md), [Codex, switched off](docs/codex.md)
 
 ## Take part
 
-Bug reports, ideas and pull requests are welcome: [CONTRIBUTING.md](CONTRIBUTING.md) says how. You can also just write to me: [cshakangulcu@gmail.com](mailto:cshakangulcu@gmail.com). Report a security problem in private, as [SECURITY.md](SECURITY.md) says.
-
-Flockwork is young, changes fast, and is the project of one person, written with Claude.
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md), or write to me at [cshakangulcu@gmail.com](mailto:cshakangulcu@gmail.com). Report a security problem in private, as [SECURITY.md](SECURITY.md) says. Flockwork is young, changes fast, and is the work of one person with Claude.
 
 ## Licence
 
-[MIT](LICENSE): use it, change it and share it, also at work. Flockwork is not made, supported or approved by Anthropic or Google. Claude, Claude Code, Gemini and Antigravity are names of their owners.
+[MIT](LICENSE). Flockwork is not made, supported or approved by Anthropic or Google. Claude, Claude Code, Gemini and Antigravity are names of their owners.

@@ -189,7 +189,28 @@ export interface Finished {
   files: [string, string, string]; // the code, its test, the docs
   tests: string; // the command
   last: string; // the last words of the coder
+  way?: typeof WAY; // what it did on the way; a limit in a shop, unless it says so
 }
+const WAY = {
+  edit: ['-  return all;', '+  const found = all.filter(fits);', '+  return found.slice(0, limit);'],
+  test: ["+it('stops at the limit', () => {", '+  expect(run(limit + 1)).toHaveLength(limit);', '+});'],
+  failed: 'expected 301 to equal 300',
+  mended: ['-  const found = all.filter(fits);', '+  const found = [...all].filter(fits);'],
+  install: 'npm install --save-dev autocannon',
+  measure: 'npx autocannon http://localhost:3000',
+  docs: '+The limit holds for each shop, not for each key.',
+  commit: 'Add the limit and its test',
+};
+export const LANDER_WAY: typeof WAY = {
+  edit: ['-  return spots[0];', '+  const flat = spots.filter(fits);', '+  return flat.sort(nearest)[0];'],
+  test: ["+it('keeps away from the edge', () => {", '+  expect(land(edge).distance).toBeGreaterThan(3);', '+});'],
+  failed: 'expected 2.9 to be greater than 3',
+  mended: ['-  const flat = spots.filter(fits);', '+  const flat = spots.filter((s) => fits(s, lander));'],
+  install: 'npm install --save-dev tinybench',
+  measure: 'node bench/land.js http://localhost:3000',
+  docs: '+The distance counts from the feet of the lander, not from its middle.',
+  commit: 'Take the nearest flat spot',
+};
 
 // A task whose work ended so many minutes ago: a test failed and passes now, a measurement never ran, and the docs changed
 // after the last test.
@@ -200,7 +221,8 @@ export function finishedStory(of: Finished, lead: Chat, coder: Chat, now: number
   const id = `${coder.id}-ask`;
   const ask: Message = { id, from: lead.id, to: coder.id, kind: 'ask', text: of.order, replyTo: null, status: 'answered', reason: 'It writes the code of this task.', at: at(28) };
   const requestId = `${coder.id}-allow`;
-  const install = { command: 'npm install --save-dev autocannon' };
+  const way = of.way ?? WAY;
+  const install = { command: way.install };
   return {
     messages: [ask, { ...ask, id: `${id}-answer`, from: coder.id, to: lead.id, kind: 'answer', text: of.last, replyTo: id, status: 'delivered', reason: null, at: at(1) }],
     events: [
@@ -218,26 +240,26 @@ export function finishedStory(of: Finished, lead: Chat, coder: Chat, now: number
         coder.id,
         [28, { type: 'user_text', text: `[From chat "${lead.name}"]\n${of.order}`, from: lead.id, messageId: id }],
         [26, call('c1', 'Edit', { file_path: code })],
-        [26, back('c1', '', true, [diff(code, 12, '-  return all;', '+  const found = all.filter(fits);', '+  return found.slice(0, limit);')])],
+        [26, back('c1', '', true, [diff(code, 12, ...way.edit)])],
         [24, call('c2', 'Write', { file_path: test })],
-        [24, back('c2', '', true, [{ ...diff(test, 1, "+it('stops at the limit', () => {", '+  expect(run(limit + 1)).toHaveLength(limit);', '+});'), created: true }])],
+        [24, back('c2', '', true, [{ ...diff(test, 1, ...way.test), created: true }])],
         [22, call('c3', 'Bash', { command: of.tests })],
-        [21, back('c3', `FAIL  ${of.files[1]}\n  expected 301 to equal 300`, false)],
+        [21, back('c3', `FAIL  ${of.files[1]}\n  ${way.failed}`, false)],
         [18, call('c4', 'Edit', { file_path: code })],
-        [18, back('c4', '', true, [diff(code, 13, '-  const found = all.filter(fits);', '+  const found = [...all].filter(fits);')])],
+        [18, back('c4', '', true, [diff(code, 13, ...way.mended)])],
         [16, call('c5', 'Bash', { command: of.tests })],
         [15, back('c5', '      Tests  14 passed (14)')],
         [14, { type: 'permission_request', requestId, tool: 'Bash', input: install }],
         [14, call('c6', 'Bash', install)],
         [12, { type: 'permission_closed', requestId, allow: true }],
         [12, back('c6', 'added 1 package')],
-        [11, call('c7', 'Bash', { command: 'npx autocannon http://localhost:3000' })],
+        [11, call('c7', 'Bash', { command: way.measure })],
         [10, back('c7', 'Error: connect ECONNREFUSED 127.0.0.1:3000', false)],
         [8, call('c8', 'Bash', { command: 'npm run typecheck && npm test' })],
         [6, back('c8', ' Test Files  31 passed (31)\n      Tests  412 passed (412)\n   Duration  41 s')],
         [4, call('c9', 'Edit', { file_path: docs })],
-        [4, back('c9', '', true, [diff(docs, 40, '+The limit holds for each shop, not for each key.')])],
-        [2, call('c10', 'Bash', { command: 'git commit -am "Add the limit and its test"' })],
+        [4, back('c9', '', true, [diff(docs, 40, way.docs)])],
+        [2, call('c10', 'Bash', { command: `git commit -am "${way.commit}"` })],
         [2, back('c10', '3 files changed')],
         [1, says(of.last)],
         [1, end(120_000, 8_400)],

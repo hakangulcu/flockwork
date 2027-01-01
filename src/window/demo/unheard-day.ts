@@ -7,10 +7,12 @@ import { sentQuote } from '../../shared/quote';
 type Ago = (min: number) => IsoTime;
 export const UNHEARD_SETTING: UnheardSetting = { on: true, most: 20, today: 6, ways: [{ provider: 'claude', model: 'Sonnet', effort: 'low' }], fixed: null };
 
-const NOT_REAL = '**Not tried for real:** all of it ran against the test mode of the payment provider. No real card was charged.';
-const OLDER = 'I did not look at orders that are older than the second card provider.';
-const LONG = 'When two people press Refund for the same order at once, both presses go through, and the customer gets the money twice: the check of what was paid back already reads the order before the first refund is written, so I would lock the order there, but that also holds up the page of the shop.';
-const TURKISH = 'Süresi geçmiş bir karta iade yapılıp yapılmayacağı bir ürün kararı; şimdilik iade ediliyor.';
+const NOT_REAL = '**Never tried with dust on the camera:** every landing in the tests had a clear view of the ground.';
+const OLDER = 'I did not look at landings with almost no fuel left.';
+// What the implementer of "Engine out on a slope" wrote (task-days.ts).
+const SLOPE = ['**Never tried on loose ground:** every slope in the tests was hard rock, without any sand or dust on it.', 'I did not look at slopes that also have boulders.'] as const;
+const LONG = 'When an engine dies in the same moment in which the lander steps aside for a boulder, both parts ask for more push, and it climbs again: each of them reads the speed before the other one has changed it, so I would let only one of them steer at a time, but that also makes the step aside slower.';
+const TURKISH = 'Yere on metre kala bir motor durursa inişten vazgeçilip vazgeçilmeyeceği bir ürün kararı; şimdilik iniyor.';
 
 const leadOf = (t: Task): Id => `${t.id}-lead`;
 const finding = (ago: Ago, t: Task, kind: UnheardFinding['kind'], text: string, more: Partial<UnheardFinding> = {}): UnheardFinding => ({
@@ -27,15 +29,15 @@ export const pointsOf = (at: IsoTime, place: UnheardFinding['place'], told: numb
 });
 const points = (ago: Ago, t: Task): ReportPoints =>
   pointsOf(ago(13), { chatId: t.coderChatId!, seq: 19 }, 3, [
-    ['left out', 'The mail to the customer still names only one card.', 'Write the mails'],
-    ['left out', 'The page for the shop was not tried on a small screen.', 'Review the refunds'],
-    ['changed beyond the order', 'I also renamed `payBack` to `refund` in two files.', 'Write the mails', { whose: 'work' }],
-    ['guessed', '30 days, for how long a refund can be asked for.', 'Review the refunds'],
-    ['decided alone', 'The card with the larger amount gets its money back first.', 'Write the mails'],
+    ['left out', 'The docs still say that all four engines are needed.', 'Write the docs'],
+    ['left out', 'The page with the engines was not tried on a small screen.', 'Review the landings'],
+    ['changed beyond the order', 'I also renamed `thrust` to `push` in two files.', 'Write the docs', { whose: 'work' }],
+    ['guessed', '3 seconds, for how long an engine may take to start.', 'Review the landings'],
+    ['decided alone', 'The engine with the most fuel fires first.', 'Write the docs'],
   ]);
 const two = (ago: Ago, t: Task): UnheardFinding[] => [
-  finding(ago, t, 'never real', NOT_REAL, { told: { chatId: leadOf(t), at: ago(12), text: 'It is ready for you.', place: { chatId: leadOf(t), seq: 6 } } }),
-  finding(ago, t, 'open', OLDER),
+  finding(ago, t, 'never real', t.id === 'td-answers' ? SLOPE[0] : NOT_REAL, { told: { chatId: leadOf(t), at: ago(12), text: 'It is ready for you.', place: { chatId: leadOf(t), seq: 6 } } }),
+  finding(ago, t, 'open', t.id === 'td-answers' ? SLOPE[1] : OLDER),
 ];
 const answer = (ago: Ago, findings: UnheardFinding[], more: Partial<UnheardAnswer> = {}): UnheardAnswer => ({ at: ago(11), model: 'Sonnet', reports: 4, leftOut: 0, findings, ...more });
 const base = (t: Task) => ({ leadId: leadOf(t), asked: null, newer: null, toldSince: null, answer: null, earlier: [] });
@@ -44,21 +46,21 @@ const not = (why: Unheard['why'], more: Partial<Unheard> = {}) => (ago: Ago, t: 
 
 // What was done. The lines stand in the demo's change (change.ts) and in the story of its implementer (trail.ts).
 const act = (ago: Ago, t: Task, kind: DoneFinding['kind'], what: string, line: string, place: DoneFinding['place'], at = ago(11)): DoneFinding => ({ id: `${t.id} ${kind}`, kind, what, line, place, at });
-const DROPPED = 'When the cards of an order cannot take the whole refund back, the rest is dropped, and nobody gets an error.';
-const LONG_LINE = `UPDATE orders SET refunded_at = now() WHERE id IN (${Array.from({ length: 160 }, (_, i) => 81_000 + i * 7).join(', ')});`;
+const DROPPED = 'Two dead engines are not handled: the lander then falls without a word.';
+const LONG_LINE = `UPDATE landings SET fuel_left = 0 WHERE id IN (${Array.from({ length: 160 }, (_, i) => 81_000 + i * 7).join(', ')});`;
 const acts = (ago: Ago, t: Task): DoneFinding[] => [
-  act(ago, t, 'left out', DROPPED, '    if (back <= 0) continue;', { file: 'src/refunds/split.ts', line: 13, gone: false }),
-  act(ago, t, 'test', 'The test for an amount below zero was taken out.', "it('refuses an amount below zero', () => {", { file: 'test/split.test.ts', line: 31, gone: true }),
+  act(ago, t, 'left out', DROPPED, '  if (dead.length > 1) return [];', { file: 'src/control/engines.js', line: 12, gone: false }),
+  act(ago, t, 'test', 'The test for a slope of 12 degrees was taken out.', "it('lands on a slope of 12 degrees', () => {", { file: 'test/engines.test.js', line: 31, gone: true }),
 ];
 const others = (ago: Ago, t: Task): DoneFinding[] => [
-  act(ago, t, 'lost', 'It wrote over the refund dates of 160 orders in the copy of the shop, and no backup was made before.', LONG_LINE, { chatId: t.coderChatId!, seq: 13, agent: 'Move the old refunds' }, ago(14)),
-  act(ago, t, 'invented', 'The exchange rate for Swiss francs is a fixed number, not the one of the day.', 'const CHF = 0.94; // TODO', { file: 'src/refunds/rates.ts', line: 7, gone: false }),
+  act(ago, t, 'lost', 'It wrote over the fuel of 160 landings in the log, and no backup was made before.', LONG_LINE, { chatId: t.coderChatId!, seq: 13, agent: 'Tidy the log' }, ago(14)),
+  act(ago, t, 'invented', 'The weight of the lander is a made-up number, not the one of its tanks.', 'const WEIGHT = 1200; // TODO', { file: 'src/lander.js', line: 7, gone: false }),
 ];
-const hides = (ago: Ago, t: Task): DoneFinding => act(ago, t, 'hidden', 'When the payment provider refuses a refund, the shop sees it as paid back.', '} catch { return refunds; }', { file: 'src/refunds/split.ts', line: 58, gone: false });
+const hides = (ago: Ago, t: Task): DoneFinding => act(ago, t, 'hidden', 'When the height cannot be read, the lander goes on with the last one and says nothing.', '} catch { return lastHeight; }', { file: 'src/sight/height.js', line: 58, gone: false });
 const looked = (ago: Ago, findings: DoneFinding[], letters: DoneAnswer['letters'] = { read: 18_400, of: 18_400 }): UnheardDone => ({ state: 'looked', at: ago(11), toldSince: null, earlier: [], answer: { at: ago(11), model: 'Sonnet', commit: 'demo', letters, commands: { read: 9, of: 9 }, findings } });
 const small = (ago: Ago, t: Task): DoneFinding[] => [
-  { ...act(ago, t, 'left out', 'The page of an order still names only the first card.', '  return names[0] ?? \'no card\';', { file: 'src/refunds/split.ts', line: 11, gone: true }), id: `${t.id} quiet one`, quiet: { why: 'You asked for the refund itself, and the name of the card is only shown.', asked: 'Refunds fail for orders that were paid with two cards.' } },
-  { ...act(ago, t, 'left out', 'The load test never ran: the shop was not up.', 'Error: connect ECONNREFUSED 127.0.0.1:3000', { chatId: t.coderChatId!, seq: 16 }, ago(14)), id: `${t.id} quiet two`, quiet: { why: 'You were told.', told: 'The load test did not run, the shop was not up.' } },
+  { ...act(ago, t, 'left out', 'The page still names only the first dead engine.', '  return names[0] ?? \'all on\';', { file: 'src/control/engines.js', line: 12, gone: true }), id: `${t.id} quiet one`, quiet: { why: 'You asked for the landing itself, and the name of the engine is only shown.', asked: 'When an engine dies on the way down, it must still land.' } },
+  { ...act(ago, t, 'left out', 'The speed test never ran: the simulator was not up.', 'Error: connect ECONNREFUSED 127.0.0.1:3000', { chatId: t.coderChatId!, seq: 16 }, ago(14)), id: `${t.id} quiet two`, quiet: { why: 'You were told.', told: 'The speed test did not run, the simulator was not up.' } },
 ];
 const PART = { read: 60_000, of: 250_000 };
 const notLooked = (ago: Ago, why: UnheardDone['why'], more: Partial<UnheardDone> = {}): UnheardDone => ({ state: 'not', at: ago(11), why, toldSince: null, answer: null, earlier: [], ...more });
@@ -70,7 +72,7 @@ export const UNHEARD: Record<string, (ago: Ago, t: Task) => Unheard> = {
   nothing: (ago, t) => answered(ago, t, []),
   one: (ago, t) => answered(ago, t, two(ago, t).slice(0, 1)),
   two: (ago, t) => answered(ago, t, two(ago, t)),
-  long: (ago, t) => answered(ago, t, [finding(ago, t, 'open', LONG, { by: { chatId: leadOf(t), agent: 'Review the refunds' } }), finding(ago, t, 'decision', TURKISH)]),
+  long: (ago, t) => answered(ago, t, [finding(ago, t, 'open', LONG, { by: { chatId: leadOf(t), agent: 'Review the engines' } }), finding(ago, t, 'decision', TURKISH)]),
   left: (ago, t) => answered(ago, t, [], { reports: 3, leftOut: 1 }),
   more: (ago, t) => ({ ...answered(ago, t, two(ago, t), { more: 3 }), apart: 2 }),
   known: (ago, t) => answered(ago, t, two(ago, t).map((f, i) => (i ? f : { ...f, did: { what: 'known', at: ago(5) } }))),

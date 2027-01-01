@@ -1,6 +1,6 @@
 // What the demo's tasks would bring into their base: three files, or eighty for the crowd's task.
 import type { FileDiff, MergeChanges, MergeFile } from '../../shared/protocol';
-import { REFUNDS, refundDiff } from './change';
+import { ENGINE_OUT, engineOutDiff } from './change';
 
 const few: MergeFile[] = [
   { path: 'src/theme.ts', kind: 'changed', from: null, lines: { added: 2, removed: 1 } },
@@ -15,11 +15,11 @@ const many: MergeFile[] = Array.from({ length: 80 }, (_, i) => {
 });
 
 // The tasks of ?task=… have a story of their own (task-days.ts, change.ts).
-const filesOf = (branch: string) => (branch === 'task/settings-redesign' || branch === 'task/many' ? many : branch === 'task/ready' ? REFUNDS : few);
+const filesOf = (branch: string) => (branch === 'task/settings-redesign' || branch === 'task/many' ? many : branch === 'task/ready' ? ENGINE_OUT : few);
 
 export function demoChanges(branch: string): MergeChanges {
   const files = filesOf(branch);
-  const commits = files === REFUNDS ? ['Split a refund over all cards of an order', 'Tests for two cards', 'Say in the docs which card comes first'] : ['Fix disabled button contrast in dark mode', 'Wire theme toggle to localStorage', 'Add dark mode colour tokens'];
+  const commits = files === ENGINE_OUT ? ['Land with one engine out', 'Tests for a dead engine', 'Say in the docs which engine goes off too'] : ['Fix disabled button contrast in dark mode', 'Wire theme toggle to localStorage', 'Add dark mode colour tokens'];
   if (files === many) commits.push('Move the sections into their own folders', 'Start the new settings screen');
   const sum = (side: 'added' | 'removed') => files.reduce((n, f) => n + (f.lines?.[side] ?? 0), 0);
   return { commits, commitCount: files === many ? 17 : 3, files, fileCount: files.length, added: sum('added'), removed: sum('removed') };
@@ -28,7 +28,7 @@ export function demoChanges(branch: string): MergeChanges {
 export function demoDiff(branch: string, path: string): FileDiff {
   const file = filesOf(branch).find((f) => f.path === path);
   if (!file?.lines) throw new Error(`${path} has no lines to show.`);
-  const own = branch === 'task/ready' ? refundDiff(path) : null;
+  const own = branch === 'task/ready' ? engineOutDiff(path) : null;
   if (own) return own;
   const { added, removed } = file.lines;
   const line = (sign: string) => (_: unknown, i: number) => `${sign}  const tone${i + 1} = ${sign === '-' ? "'#6b7280'" : 'tokens.disabledText'};`;

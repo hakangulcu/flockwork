@@ -4,17 +4,18 @@ import type { Id, MixRun, MixState, MixTask, Task, WindowCommandBody } from '../
 
 export type MixCommand = Extract<WindowCommandBody, { type: `${string}_mix` | 'set_mix_command' }>;
 
-export const demoOutput = (product: string) => `> ${product}@1.4.0 dev
+export const demoOutput = (product: string) => `> ${product.toLowerCase().replace(/ /g, '-')}@1.4.0 dev
 > vite
 
   VITE v7.1.0  ready in 412 ms
 
   Local:   http://localhost:5173/
   Network: use --host to expose
-2:12:40 PM [vite] (client) hmr update /src/theme/tokens.css
-2:12:41 PM [vite] (client) hmr update /src/product/Related.tsx
-2:14:02 PM [vite] (client) page reload src/search/Results.tsx`;
-const RIVALS = ['dark', 'cart']; // in the shop of switches-day.ts these two changed the same lines
+2:12:40 PM [vite] (client) hmr update /src/page/style.css
+2:12:41 PM [vite] (client) hmr update /src/page/main.js
+2:14:02 PM [vite] (client) page reload index.html`;
+const RIVALS = ['fuel', 'soft']; // for the lander of switches-day.ts these two changed the same lines
+const BRAKE = 'src/control/brake.js';
 export const OFF: MixRun = { command: 'npm run dev', offer: { command: 'npm run dev', runs: 'vite', unclear: false, file: 'package.json' }, confirm: null, is: 'off', at: null, address: null, behind: false, since: null, code: null, why: null, last: '' };
 const FILE = 'src/cart/Cart.tsx';
 
@@ -50,7 +51,7 @@ export function demoMixDoes(mix: MixState, cmd: MixCommand, now: string): MixSta
       const moves = cmd.taskIds.filter((id) => !mix.tasks.some((t) => t.taskId === id && stays(t)));
       const rival = cmd.on && cmd.taskIds.length === 1 && RIVALS.includes(cmd.taskIds[0]!) ? RIVALS.find((id) => id !== cmd.taskIds[0]) : undefined;
       if (rival && mix.tasks.some((t) => t.taskId === rival && t.on))
-        return { ...mix, merged: null, tasks: mix.tasks.map((t) => (t.taskId === cmd.taskIds[0] ? { ...t, unfit: { with: 'tasks', others: [{ taskId: rival, files: [FILE] }], files: [FILE], text: '', by: 'on' } } : t)) };
+        return { ...mix, merged: null, tasks: mix.tasks.map((t) => (t.taskId === cmd.taskIds[0] ? { ...t, unfit: { with: 'tasks', others: [{ taskId: rival, files: [BRAKE] }], files: [BRAKE], text: '', by: 'on' } } : t)) };
       if (!moves.length) return mix;
       return put(mix.tasks.map((t) => (moves.includes(t.taskId) ? { ...t, on: cmd.on, commit: cmd.on ? `c ${t.taskId}` : null, newer: null, unfit: null } : cmd.taskIds.some((id) => RIVALS.includes(id)) && RIVALS.includes(t.taskId) ? { ...t, unfit: null } : t)));
     }

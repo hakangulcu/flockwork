@@ -808,12 +808,21 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'show_open_chats', on: body.on });
         return null;
       case 'open_screen':
-        queueMicrotask(() => this.emit({ type: 'screen', chatId: body.chatId, data: 'This is the demo: no CLI runs here.', start: { cols: 80, rows: 24 } }));
+        queueMicrotask(() => this.emit({ type: 'screen', chatId: body.chatId, data: this.data.screens?.[body.chatId]?.(80, 24) ?? 'This is the demo: no CLI runs here.', start: { cols: 80, rows: 24 } }));
         return null;
       case 'close_screen':
       case 'type_screen':
-      case 'resize_screen':
         return null;
+      case 'resize_screen': {
+        const drawn = this.data.screens?.[body.chatId]?.(body.cols, body.rows);
+        if (drawn) {
+          queueMicrotask(() => {
+            this.emit({ type: 'screen', chatId: body.chatId, data: '', size: { cols: body.cols, rows: body.rows } });
+            this.emit({ type: 'screen', chatId: body.chatId, data: drawn });
+          });
+        }
+        return null;
+      }
       case 'set_rules':
         this.emit({ type: 'rules', rules: body.rules });
         return null;

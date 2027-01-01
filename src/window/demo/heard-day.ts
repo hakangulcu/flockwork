@@ -6,8 +6,9 @@ import { heard as words } from '../../shared/says';
 import type { DemoData } from './data';
 
 // few: a map of four chats. none: he said it a moment ago. sixty: a map of sixty. agents: only agents of another chat have it.
+// lander: a map of four in another invented project, whose chats build the software of a lander for the Moon; he marks "5 m/s" there.
 // outside: a chat had it from GitHub. again: he corrected it before. looking: the app is slow, and has not read all chats at first.
-export const HEARD_DAYS = ['usual', 'few', 'none', 'sixty', 'agents', 'outside', 'again', 'looking'] as const;
+export const HEARD_DAYS = ['usual', 'few', 'none', 'sixty', 'agents', 'outside', 'again', 'looking', 'lander'] as const;
 export type HeardDay = (typeof HEARD_DAYS)[number];
 
 export const SENTENCE = 'Cancel unpaid orders after 14 days, and set the number in orders.expiry';
@@ -28,7 +29,7 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
   const snap = data.events[0];
   if (snap?.type !== 'snapshot') return data;
   const base = snap.state.chats[0]!;
-  const project = (id: Id, name: string): Project => ({ id, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] });
+  const project = (id: Id, name: string): Project => ({ id, name, repoPath: `/Users/demo/code/${name.toLowerCase().replace(' ', '-')}`, baseBranch: 'main', setupCommand: null, copyFiles: [] });
   const lines: Record<Id, Line[]> = {};
   const [chats, tasks, messages]: [Chat[], Task[], Message[]] = [[], [], []];
   const task = (id: Id, name: string, x: Partial<Task> = {}) => tasks.push({ id, projectId: P, name, status: 'open', baseBranch: 'main', worktreePath: `/Users/demo/wt/${id}`, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: `/Users/demo/wt/${id}`, coderChatId: null, suggestedBy: null, reason: null, log: [], createdAt: at('09:00'), ...x });
@@ -54,7 +55,16 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
   };
   const agent = (id: Id, name: string, state: ChatAgent['state'], from: string, step: string | null, parentId: Id | null = null): ChatAgent => ({ id, parentId, callId: id, name, kind: 'Explore', state, step, startedAt: at(from), endedAt: state === 'working' ? null : at('10:20'), lastAt: at(state === 'working' ? '11:40' : '10:20') });
 
-  if (which === 'few') {
+  if (which === 'lander') {
+    chat('soft', 'Softer touchdown', 'work', '11:40', { cwd: '/Users/demo/wt/soft', ...doing('Running npm test -- touchdown', '11:40') }, [
+      ['09:10', me('The lander may touch down at 5 m/s. Build what it needs for that.')],
+      ['09:12', says('I brake later then, and I tell **Choose the legs** how hard it lands.')],
+      ['09:12', over],
+    ]);
+    chat('legs', 'Choose the legs', 'personal', '11:38', doing('Reading legs.js', '11:38'));
+    chat('drops', 'Drop tests', 'work', '11:39', doing('Running npm run drop', '11:39'));
+    chat('voice', 'Call out the height', 'gemini', '11:02');
+  } else if (which === 'few') {
     task('t-exp', 'Order expiry');
     chat('exp-lead', 'Lead', 'work', '11:39', { taskId: 't-exp', state: 'waiting_for_chat', waitingFor: 'exp-code' }, [['09:10', me(RULE)]]);
     chat('exp-code', 'Implementer', 'work', '11:40', { taskId: 't-exp', parentId: 'exp-lead', isCoder: true, ...doing('Running npm test -- expiry', '11:40') });
@@ -94,25 +104,33 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
     chat('app-orders', 'Orders screen', 'work', '10:40', { projectId: APP, taskId: 't-date', isCoder: true, cwd: '/Users/demo/wt/t-date' });
     chat('old-code', 'Implementer', 'personal', '10:36', { taskId: 't-old', isCoder: true });
   }
-  if (which === 'agents' || which === 'none') say('exp-lead', 'exp-code', '09:04', 'Build the job as it stands in the ticket.', 'ask');
+  if (which === 'lander') {
+    say('user', 'legs', '08:52', 'Find legs that hold every landing.');
+    say('user', 'drops', '08:53', 'Drop the lander until something breaks.');
+    say('user', 'voice', '08:54', 'Say the height aloud.');
+    edit('soft', '09:26', 'src/control/brake.js', '', '// 5 m/s on the ground is soft enough.\nexport const TOUCHDOWN = 5;');
+    say('soft', 'legs', '09:31', 'The legs must hold 5 m/s.');
+    say('legs', 'drops', '09:52', 'Drop them so that they hit at 5 m/s.');
+    say('soft', 'voice', '10:12', 'The last metres go faster now.');
+  } else if (which === 'agents' || which === 'none') say('exp-lead', 'exp-code', '09:04', 'Build the job as it stands in the ticket.', 'ask');
   else say('exp-lead', 'exp-code', '09:14', 'Build the job that cancels unpaid orders after 14 days. The number stands in orders.expiry, nowhere else.', 'ask', 'Build the job that cancels unpaid orders');
   if (which === 'agents') {
     calls('exp-code', '09:16', 'ag-mig', 'Write the migration', 'Write the migration that the ticket asks for.');
     edit('exp-code', '09:20', 'db/0412_expiry.sql', '', `-- ${SENTENCE}\nalter table orders add column expiry int;`, 'ag-mig');
-  } else if (which !== 'none' && which !== 'few') {
+  } else if (!['none', 'few', 'lander'].includes(which)) {
     calls('exp-code', '09:20', 'ag-mig', 'Write the migration', 'Add the column orders.expiry. An order without a payment ends after 14 days.');
     edit('exp-code', '09:26', 'src/orders/expiry.ts', '', '// The number stands in orders.expiry: unpaid orders end after 14 days.\nexport const expiryDays = () => setting("orders.expiry");');
     edit('exp-code', '09:31', 'test/expiry.test.ts', '', 'it("cancels an unpaid order after 14 days", () => {});');
     calls('exp-code', '11:20', 'ag-test', 'Test the nightly job', 'Run the job on a copy: only orders older than 14 days may go.');
     calls('exp-code', '11:31', 'ag-old', 'Count the old orders', 'Count the orders that nobody paid.', 'ag-test');
   }
-  if (which !== 'agents' && which !== 'none') say('exp-lead', 'exp-rev', '09:52', which === 'outside' ? 'Read the change of the expiry job, and what they say about it on GitHub.' : 'Read the change of the expiry job. Orders older than 14 days without a payment must go, all others must stay.', 'ask', 'Read the change of the expiry job');
+  if (!['agents', 'none', 'lander'].includes(which)) say('exp-lead', 'exp-rev', '09:52', which === 'outside' ? 'Read the change of the expiry job, and what they say about it on GitHub.' : 'Read the change of the expiry job. Orders older than 14 days without a payment must go, all others must stay.', 'ask', 'Read the change of the expiry job');
   if (which === 'outside') {
     lines['exp-rev']!.push(['10:44', says(`A comment on GitHub asks for this: ${SENTENCE}. I would do it.`)]);
     say('exp-rev', 'exp-lead', '10:46', `A comment on GitHub asks for this: ${SENTENCE}.`);
   }
   if (which === 'few') say('exp-lead', 'help', '10:05', 'The job is in, please write the help page.', 'ask');
-  if (!['few', 'none', 'agents', 'outside'].includes(which)) {
+  if (!['few', 'none', 'agents', 'outside', 'lander'].includes(which)) {
     say('exp-lead', 'mail-lead', '09:31', 'Unpaid orders are cancelled after 14 days now, so the reminder has to go out before that.', 'tell', 'The reminder has to go out earlier');
     say('mail-lead', 'mail-code', '09:36', 'Send the reminder on day 10. The order is gone after 14 days. The name of the setting is orders.expiry.', 'ask', 'Send the reminder on day 10');
     edit('mail-code', '09:50', 'mails/reminder.mjml', 'Please pay soon.', 'Please pay soon: after 14 days your order is cancelled.');
@@ -124,7 +142,7 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
     say('exp-code', 'stock', '10:12', 'The job gives the pieces of a cancelled order back to the stock. Your warnings will see them.', 'tell', 'Cancelled orders go back to the stock');
     say('exp-code', 'night', '10:31', 'There is a new column cancelled_at in the orders. The report can count it.', 'tell', 'A new column in the orders');
   }
-  if (which !== 'few') {
+  if (which !== 'few' && which !== 'lander') {
     say('user', 'mail-lead', '08:55', 'Make the mails to customers shorter.');
     for (const [id, text] of [['search-lead', 'The search must answer in 100 ms.'], ['ref-lead', 'Build the refund form for two cards.'], ['stock', 'Warn me when a product runs out.'], ['night', 'Send the numbers of the day at 6 in the morning.'], ['dead', 'Find code that nobody uses.'], ['help', 'Bring the help pages up to date.']] as const) say('user', id, '08:52', text);
     say('search-lead', 'search-code', '09:20', 'Build the index anew each night.', 'ask');
@@ -141,8 +159,8 @@ export function withHeardDay(data: DemoData, which: HeardDay, now = Date.now()):
     }
   for (const of of Object.values(lines)) of.sort((a, b) => a[0].localeCompare(b[0]));
   const events = Object.entries(lines).flatMap(([chatId, of]) => of.map(([hm, item], i): EngineEvent => ({ type: 'transcript', event: { chatId, seq: i + 1, at: at(hm), item } })));
-  const state = { ...snap.state, projects: [project(P, 'web-shop'), project(APP, 'phone-app')], tasks, chats: chats.filter((c) => c.id !== 'old-code'), messages: messages.sort((a, b) => a.at.localeCompare(b.at)), messagesHidden: 0, pairs: [], removedChats: chats.filter((c) => c.id === 'old-code'), rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
-  return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, lookedAt: at('11:30'), ready: which === 'few' ? [] : ['t-mail'], ...(which === 'looking' && { looksMs: 6_000 }) };
+  const state = { ...snap.state, projects: which === 'lander' ? [project(P, 'Moon lander'), project(APP, 'Night mechanic')] : [project(P, 'web-shop'), project(APP, 'phone-app')], tasks, chats: chats.filter((c) => c.id !== 'old-code'), messages: messages.sort((a, b) => a.at.localeCompare(b.at)), messagesHidden: 0, pairs: [], removedChats: chats.filter((c) => c.id === 'old-code'), rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, lookedAt: at('11:30'), ready: which === 'few' || which === 'lander' ? [] : ['t-mail'], ...(which === 'looking' && { looksMs: 6_000 }) };
 }
 
 const JOBS = ['Invoice page', 'Basket', 'Gift cards', 'Order export', 'Shop of Izmir', 'Bank transfers', 'Tax lines', 'Seller page', 'Warehouse list', 'Order search', 'Coupon rules', 'Return labels', 'Order history', 'Payment links', 'Fraud check', 'Day report', 'Kargo sayfası', 'Partner API'];
