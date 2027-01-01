@@ -117,7 +117,7 @@ Before one turn of a Claude chat starts its 100th agent, the app asks you.
 
 ## Try it
 
-You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.358`); `agy` (`1.6.0`–`1.6.4`) is optional, for Gemini. `2.1.355` and `2.1.356` were not tried.
+You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.358`); `agy` (`1.6.0`–`1.6.7`) is optional, for Gemini. `2.1.355` and `2.1.356` were not tried, nor were `1.6.5` and `1.6.6`.
 
 ```sh
 git clone https://github.com/hakangulcu/flockwork.git
