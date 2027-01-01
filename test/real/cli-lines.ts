@@ -27,6 +27,7 @@ interface Kind extends Files {
   lines: number;
   fields: Map<string, Field>;
   odd: Map<string, number>; // a field with a value that the app does not know -> how many
+  ended: Map<string, Files>; // a tool -> the files with a result of it that came to its end
 }
 export interface Counts extends Files {
   lines: number;
@@ -52,12 +53,17 @@ interface From {
   group: Group;
   file: string;
 }
-function count(to: Counts, known: Known, from: From, kind: string, body: unknown): void {
-  const k: Kind = to.kinds.get(kind) ?? Object.assign(new Files(), { lines: 0, fields: new Map(), odd: new Map() });
+function count(to: Counts, known: Known, from: From, kind: string, body: unknown, ended?: string): void {
+  const k: Kind = to.kinds.get(kind) ?? Object.assign(new Files(), { lines: 0, fields: new Map(), odd: new Map(), ended: new Map() });
   to.kinds.set(kind, k);
   to.add(from.group, from.file);
   k.add(from.group, from.file);
   k.lines++;
+  if (ended) {
+    const files = k.ended.get(ended) ?? new Files();
+    k.ended.set(ended, files);
+    files.add(from.group, from.file);
+  }
   const shape = known.shapes.get(kind);
   if (!shape || !isJson(body)) return;
   for (const [name, value] of Object.entries(body)) {
@@ -274,6 +280,7 @@ export async function lookAtAgy(brains: string[], installedMs: number, known: Kn
     const own: string[] = [];
     const from: From = { group: 'chat', file };
     let to = look.before;
+    let calls: string[] = []; // the tools that have no result yet: results come in the order of the calls
     for await (const line of linesOf(file)) {
       if (!line.trim()) continue;
       const l = json(line);
@@ -282,8 +289,13 @@ export async function lookAtAgy(brains: string[], installedMs: number, known: Kn
       if (to === look.now) own.push(line);
       if (!l) continue;
       to.lines++;
-      count(to, known, from, String(l.type), l);
-      for (const call of Array.isArray(l.tool_calls) ? l.tool_calls : []) count(to, known, from, 'call', call);
+      if (l.type === 'USER_INPUT') calls = [];
+      const tool = l.type === 'GENERIC' ? calls.shift() : undefined;
+      count(to, known, from, String(l.type), l, l.status === 'DONE' ? tool : undefined);
+      for (const call of Array.isArray(l.tool_calls) ? l.tool_calls : []) {
+        count(to, known, from, 'call', call);
+        calls.push(String(call?.name));
+      }
     }
     const blank: GeminiParseState = { lastAt: new Date(0).toISOString(), inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] };
     if (own.length) took(look, parseGeminiLines(own, 'session', blank, 'append'));
@@ -306,6 +318,7 @@ export interface Findings {
   added: string[]; // what the app passes over
   gone: string[]; // names that no part of the app reads
   unseen: string[]; // what the app reads and none of these lines had: not checked
+  needs: { field: string; tool: string }[]; // of those, the ones that only a result of this tool can show
 }
 
 const MISSING = 0.05; // a field that each line should have: more of them without it is no accident
@@ -313,7 +326,7 @@ const CHANCE = 0.01; // that none of these files has it, by how many files of th
 
 // inProgram: is this name in the CLI's own program? Another one is the user's, or nobody knows whose, and is not shown.
 export function compare({ now, before, unreadable }: Look, known: Known, inProgram: (name: string) => boolean): Findings {
-  const out: Findings = { broken: [], added: [], gone: [], unseen: [] };
+  const out: Findings = { broken: [], added: [], gone: [], unseen: [], needs: [] };
   const safe = (name: string): string => (/^[\w.-]{1,40}$/.test(name) && inProgram(name) ? name : '(a name that is not shown)');
   // The first part of a kind is ours: "attachment/", "user block ".
   const shown = (kind: string): string => kind.replace(/[^/ ]*$/, safe);
@@ -335,10 +348,15 @@ export function compare({ now, before, unreadable }: Look, known: Known, inProgr
       const field = shape.reads.get(name);
       const f = k.fields.get(name);
       const without = k.lines - total(f);
-      const gone = !f && goneFrom(old?.fields.get(name), old, k);
+      const tool = shape.onlyOf.get(name);
+      const gone = !f && (tool ? goneOf(tool, k.ended.get(tool)) : goneFrom(old?.fields.get(name), old, k));
       if (field?.must && without > k.lines * MISSING) out.broken.push(`${kind}.${name}: missing in ${without} of ${k.lines} (${reads})`);
       else if (gone) (field ? out.broken : out.gone).push(`${kind}.${name}: ${gone}${field ? ` (${reads})` : ''}`);
       if (!field) continue;
+      if (tool && !f && !gone) {
+        out.unseen.push(`${kind}.${name}`);
+        out.needs.push({ field: `${kind}.${name}`, tool });
+      }
       for (const [type, n] of f?.types ?? []) if (!field.types.includes(type)) out.broken.push(`${kind}.${name}: ${type} instead of ${field.types.join(' or ')}, ${n} of ${k.lines} (${reads})`);
       const odd = k.odd.get(name);
       if (odd) out.added.push(`${kind}.${name}: a value that the app does not know, ${odd} of ${k.lines} (${reads})`);
@@ -359,6 +377,10 @@ export function compare({ now, before, unreadable }: Look, known: Known, inProgr
 }
 
 const total = (f: Field | undefined): number => [...(f?.types.values() ?? [])].reduce((a, b) => a + b, 0);
+
+// It is in none of the lines, and only the results of this tool have it. Null: no such result came to its end, so nobody knows.
+const goneOf = (tool: string, ended: Files | undefined): string | null =>
+  ended ? `gone, ${ended.n.chat + ended.n.agent} of the files have a ${tool} that came to its end, and none has it` : null;
 
 // It is in none of the files of the installed version (`now`). Could that be chance? Null: yes.
 function goneFrom(it: Files | undefined, before: Files | undefined, now: Files): string | null {

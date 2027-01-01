@@ -128,9 +128,11 @@ export async function main(argv: string[], options: CheckOptions = {}): Promise<
       ? `broken: ${broken.join('; ')}`
       : found.added.length
         ? `new things that we ignore: ${found.added.join('; ')}`
-        : enough
-          ? 'fine'
-          : 'cannot tell yet: no chat of this version has a prompt, a reply and a tool call with its result. Use it for a moment, then run this again.';
+        : !enough
+          ? 'cannot tell yet: no chat of this version has a prompt, a reply and a tool call with its result. Use it for a moment, then run this again.'
+          : found.needs.length
+            ? `cannot tell yet: ${found.needs.map((f) => `only a ${f.tool} that came to its end has ${f.field}`).join('; ')}, and no chat of this version has one. Let a Gemini chat run one command, then run this again.`
+            : 'fine';
     if (broken.length && found.added.length) say(`  New, and ignored by the app: ${found.added.join('; ')}.`);
     say(`  Verdict: ${verdict}`);
     if (values.accept && version) say(`  ${verdict === 'fine' ? accept(root, cli, version) : 'Not added to the tested versions: only a version that is fine is.'}`);

@@ -56,7 +56,7 @@ import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import type { AccountProbe, Adapter, ChatProcess, LimitsRead, StartOptions } from './types.js';
 
-export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4'];
+export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1', '1.6.2', '1.6.3', '1.6.4', '1.6.7'];
 // An agy that does not know `usage` or `--json` at all: distinct from transient failures or being signed out.
 const UNSUPPORTED_USAGE =
   /(?:unknown|unrecognized|invalid|unexpected)\s+(?:sub)?(?:command|option|argument|flag)|not a (?:valid )?(?:sub)?command|flag provided but not defined|no such command/i;

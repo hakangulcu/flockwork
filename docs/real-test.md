@@ -53,5 +53,5 @@ The code is in `test/real/`: the chats, their orders and the cases in `plan.ts`,
 ## After an update of a CLI: `npm run cli-check`
 
 Run it when the app calls a CLI version untested. In a few seconds and without quota it compares the flags in the CLI's help, and the lines that your own chats of that version already wrote, with what the adapters read, and ends with a verdict per CLI. It shows names of fields and counts, never what your chats say.
-"fine": `npm run cli-check -- --accept` adds the version to the tested ones in the source. "new things": see what they are for, then read them in the adapter or add them to `test/real/cli-shapes.ts`. "broken": the line names the field and our file that reads it.
+"fine": `npm run cli-check -- --accept` adds the version to the tested ones in the source. "new things": see what they are for, then read them in the adapter or add them to `test/real/cli-shapes.ts`. "broken": the line names the field and our file that reads it. "cannot tell yet": your chats of that version did too little, and the line says what is missing, for example a command that a Gemini chat ran to its end.
 It cannot see the CLIs' own screens and hooks. `--real` adds one small real turn for each CLI (it asks before each), and the real test above covers the rest.
